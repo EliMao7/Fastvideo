@@ -31,7 +31,7 @@ jobs:
           printf 'DASHSCOPE_API_KEY=sk-ci-placeholder\nFV3_BUDGET_LIMIT_CNY=120\nFV3_FAKE=0\n' > .env
       - name: Install CJK font (字幕/标题卡字体检测)
         # runner 镜像不带中文字体，cjk_font() 会返回空 → subtitle_style 的家族名断言失败。
-        # 装 wqy-microhei 与 fastvideo/utils/image.py 的候选路径一一对应。
+        # 装 wqy-microhei 与 fastvideo4/utils/image.py 的候选路径一一对应。
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
@@ -40,9 +40,9 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Type (mypy)
-        run: mypy fastvideo
+        run: mypy fastvideo4
       - name: Unit + Fake 全链路冒烟
-        run: pytest -m "not api" --cov=fastvideo --cov-report=term-missing
+        run: pytest -m "not api" --cov=fastvideo4 --cov-report=term-missing
 
   web-build:
     runs-on: ubuntu-latest

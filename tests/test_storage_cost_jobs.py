@@ -1,9 +1,9 @@
 """存储 / 成本台账 / 任务台账测试。"""
 
-from fastvideo.core.cost import CostLedger
-from fastvideo.core.jobs import JobStore
-from fastvideo.core.schema import JobStatus, RunJob
-from fastvideo.core.storage import RunStorage, list_runs
+from fastvideo4.core.cost import CostLedger
+from fastvideo4.core.jobs import JobStore
+from fastvideo4.core.schema import JobStatus, RunJob
+from fastvideo4.core.storage import RunStorage, list_runs
 
 
 def test_run_storage_layout_and_json(storage):
@@ -43,7 +43,7 @@ def test_cost_ledger_record_and_persist(storage):
 
 def test_cost_budget_exceeded(storage):
     ledger = CostLedger(storage, budget_limit_cny=0.0001)
-    ledger.record("talk", "fake", "wan2.2-s2v", quantity=10)
+    ledger.record("talk", "fake", "wan3.0-video", quantity=10)
     assert ledger.exceeded()
 
 
@@ -66,7 +66,7 @@ def test_price_table_round_trips_without_losing_entries():
     """单价表（pyproject.toml）渲染→再解析必须一条不丢。
 
     旧版这条查的是 `pricing.yaml` 的**重复键**（PyYAML 静默取最后一个：实测
-    worst_case 里 `dashscope_wan22_s2v` 出现两次，480P 的预估被按 720P 记）。
+    worst_case 里同一个键出现两次，480P 的预估被按 720P 记）。
     表搬到 TOML 后重复键由格式本身挡住（tomllib 直接解析失败），风险移到了
     `refresh-prices` 的**写回**环节：渲染时把 `tiers` 摊平成同名键、或者漏掉一个
     字段，都会静默覆盖条目 —— 那和重复键是同一类"只看账单才发现"的失真，
@@ -74,12 +74,12 @@ def test_price_table_round_trips_without_losing_entries():
     """
     import tomllib
 
-    from fastvideo.core import pricing
-    from fastvideo.core.pricing import render_table
+    from fastvideo4.core import pricing
+    from fastvideo4.core.pricing import render_table
 
     doc = pricing.raw_table()
     assert doc.get("models"), "单价表必须在 pyproject.toml 里（记账的单价来源）"
-    again = tomllib.loads(render_table(doc))["tool"]["fastvideo"]["pricing"]
+    again = tomllib.loads(render_table(doc))["tool"]["fastvideo4"]["pricing"]
     assert set(again["models"]) == set(doc["models"]), "渲染/解析往返丢了模型条目"
     assert set(again["worst_case"]) == set(doc["worst_case"]), "渲染/解析往返丢了 worst_case 键"
     for name, spec in doc["models"].items():
@@ -94,13 +94,13 @@ def test_pricing_covers_all_configured_models():
 
     缺失条目会静默回退到能力默认价（`cost.price_of`），如 wan2.2-i2v-plus 曾按
     ¥0.11/s 记账（实际 ¥0.70/s），预算熔断严重失真。此测试守住护栏本身。
-    表已搬到 `pyproject.toml` 的 `[tool.fastvideo.pricing]`，所以读合并视图
+    表已搬到 `pyproject.toml` 的 `[tool.fastvideo4.pricing]`，所以读合并视图
     （`pricing.sheet()`：远端 → pyproject → 旧 yaml）而不是只读那两份文件之一。
     """
     import yaml
 
-    from fastvideo.core.config import CONFIGS_DIR
-    from fastvideo.core.pricing import sheet
+    from fastvideo4.core.config import CONFIGS_DIR
+    from fastvideo4.core.pricing import sheet
 
     priced = set(sheet()["models"])
 
@@ -110,7 +110,7 @@ def test_pricing_covers_all_configured_models():
             yml = yaml.safe_load(f) or {}
         configured.update((yml.get("models") or {}).values())
 
-    # 分档计价的模型（fal InfiniteTalk：`端点@480p`/`端点@720p`）用前缀匹配认账：
+    # 分档计价的模型（百炼 wan 系：`模型@480p`/`模型@720p`/`@1080p`）用前缀匹配认账：
     # 只要它有任何一个档位键就算"有定价"，但**必须覆盖全部档位**（下面的第二道断言），
     # 否则实际发送的那一档会静默回落到能力默认价 —— 熔断失真的老毛病。
     def has_price(model: str) -> bool:

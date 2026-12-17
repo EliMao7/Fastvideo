@@ -141,10 +141,9 @@ const costHint = computed(() => {
       fuse: Math.round(est.value.hi + 40),
       talk: est.value.talk_rate_per_sec, route: est.value.talk_route,
       talkSec: est.value.dialogue_sec, budgetDefault: est.value.budget_default_cny,
-      // 后端按"模式解析出来的那条通道"给的价与警示（同一份来源，不会与装配漂移）
+      // 后端按"模式解析出来的那条通道"给的价（同一份来源，不会与装配漂移）
       channel: est.value.talk_channel || '',
       eats: est.value.talk_eats || '',
-      warning: est.value.tier_warning || '',
     }
   }
   const [lo, hi] = FALLBACK_RATE[form.resolution] || FALLBACK_RATE['720P']
@@ -153,7 +152,7 @@ const costHint = computed(() => {
     hi: Math.round(form.duration * hi),
     fuse: Math.round(form.duration * hi + 40),
     talk: 0, route: '', talkSec: 0, budgetDefault: 120,
-    channel: '', eats: '', warning: '',
+    channel: '', eats: '',
   }
 })
 
@@ -258,10 +257,9 @@ async function submit() {
       </label>
     </div>
 
-    <!-- 模式 × 分辨率的真实硬冲突（判据在后端，例如 videoretalk 要求片段边长 ≥640）-->
-    <div v-if="!form.fake && costHint.warning" class="alert err">
-      ⚠ {{ costHint.warning }}
-    </div>
+    <!-- 这里原有一块「模式 × 分辨率硬冲突」红幅。2026-11-25 随 `voice_source` 一起删除：
+         判据只剩"选我们的配音会声画错位"那一条，而音轨现在恒为模型原声，后端那个函数
+         恒返回空串、这个 v-if 永远为假 —— 留着一个永不出现的红幅等于给下一个人留谜语。 -->
 
     <!-- ── 模型选择：第一行是百炼 API KEY，其后是三类模型 ─────────────────────────────
          两个容易踩坑的地方，都写在属性上而不是靠人记：
@@ -272,7 +270,7 @@ async function submit() {
          清单与"当前生效值"来自 GET /api/model-choices（唯一来源 core/model_catalog.py）；
          点名的模型落进 run_meta.json（每步含续跑原样恢复）并写回 .env 成为之后的默认。 -->
     <details class="models" open>
-      <summary>模型选择 — 百炼 API KEY + 文本 / 文生图 / 图生视频（wan3.0 自带台词口型）</summary>
+      <summary title="wan3.0 图生视频自带台词与口型，所以没有独立的口型选项">模型选择</summary>
 
       <ApiKeyField />
 
@@ -295,10 +293,12 @@ async function submit() {
           ✔ 角色图作参考图生成首帧：480P / 720P / 1080P 都锁脸
         </div>
         <div v-if="selectedNote(cap)" class="modelNote">{{ selectedNote(cap) }}</div>
-        <div v-if="selectedUnpriced(cap)" class="modelNote warnText">
-          ⚠ 该模型暂无单价数据 → 成本按默认价估算，可能与真实账单不符
+        <div v-if="selectedUnpriced(cap)" class="modelNote warnText"
+             title="成本按默认价估算，可能与真实账单不符">
+          ⚠ 无单价数据，按默认价估
         </div>
       </div>
+
       </template>
 
     </details>
@@ -332,13 +332,14 @@ async function submit() {
       ⚠ {{ form.resolution }} <b>不做人物一致性保证</b>（首帧不带角色图，同一角色跨镜头会换脸），
       仅试跑用。
     </div>
-    <div v-else-if="!form.fake" class="alert ok">
-      ✔ {{ form.resolution }}：参考图锁脸（同一角色始终用同一张角色图出片）；成片前自动核对人物一致性{{
-        currentRes.auto_reshoot ? '，不达标自动重做 ≤2 轮' : '，但不自动重做（重拍要花钱，量出问题只报告）'
-      }}。
+    <div v-else-if="!form.fake" class="alert ok"
+         title="同一角色始终用同一张角色图出片；成片前自动核对人物一致性。重拍要花钱，所以只有 720P/1080P 开自动重做">
+      ✔ {{ form.resolution }}：参考图锁脸{{
+        currentRes.auto_reshoot ? ' · 不达标自动重做 ≤2 轮' : ' · 不自动重做'
+      }}
     </div>
     <div v-if="task?.busy" class="alert warn">
-      任务 <b>{{ task.run_id }}</b> 正在生成中（{{ task.kind }}）；新任务要等它完成才能开始生成。
+      任务 <b>{{ task.run_id }}</b> 正在生成中，需等它完成
     </div>
 
     <div v-if="error" class="alert err">{{ error }}</div>

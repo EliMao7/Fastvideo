@@ -19,13 +19,13 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo.app.api as api_mod
-from fastvideo.core import pause, tasklock, voice_budget
-from fastvideo.core.config import load_config
-from fastvideo.core.scenegroup import CLIP_CAP_SEC, MAX_CLIP_SEC, group_scenes
-from fastvideo.core.schema import BaseInfo, DialogueLine, Script, Shot, ShotType, TransitionType
-from fastvideo.core.storage import RunStorage
-from fastvideo.providers.fake import fake_script
+import fastvideo4.app.api as api_mod
+from fastvideo4.core import pause, tasklock, voice_budget
+from fastvideo4.core.config import load_config
+from fastvideo4.core.scenegroup import CLIP_CAP_SEC, MAX_CLIP_SEC, group_scenes
+from fastvideo4.core.schema import BaseInfo, DialogueLine, Script, Shot, ShotType, TransitionType
+from fastvideo4.core.storage import RunStorage
+from fastvideo4.providers.fake import fake_script
 
 RUN = "run_20260101_000088"
 
@@ -369,17 +369,19 @@ def test_soft_cap_is_below_the_physical_one():
 
 def test_no_call_site_re_hardcodes_the_cap():
     """16 处 `group_scenes()` 必须共用默认线：有一处写死 30，看板就会列 3 段而实际出 2 段。"""
+    import subprocess
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    # 用 pathlib 扫而不是 subprocess 调 grep：原写法在没有 grep 的机器（Windows 开发机）上
-    # 直接 FileNotFoundError，而"本机开发也能全绿"是这套测试的前提。
-    hits = []
-    for path in sorted((root / "fastvideo").rglob("*.py")):
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if "max_clip_sec=" in line:
-                hits.append(f"{path.relative_to(root).as_posix()}:{lineno}:{line}")
+    hits = subprocess.run(  # noqa: S607
+        ["grep", "-rn", "max_clip_sec=", "fastvideo4/"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    ).stdout
     real = [
-        ln for ln in hits if "def group_scenes" not in ln and "max_clip_sec=max_clip_sec" not in ln
+        ln
+        for ln in hits.splitlines()
+        if "def group_scenes" not in ln and "max_clip_sec=max_clip_sec" not in ln
     ]
     assert not real, "有调用点自己写死了切分上限：\n" + "\n".join(real)

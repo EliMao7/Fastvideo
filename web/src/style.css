@@ -335,8 +335,52 @@ video.final { width: 100%; max-width: 420px; border-radius: var(--radius); backg
 .upl.tiny { display: block; text-align: center; margin: 0; border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; }
 .badge.small { font-size: 11px; padding: 1px 6px; margin-left: 6px; }
 
+/* ── 角色语音（按住说话）──
+   一行里三个东西：按钮（录音）、播放器（听回放）、状态。窄屏必须允许换行，
+   否则 200px 立绘列 + audio 控件（默认 ~300px）会把这个单元撑出横向滚动条。 */
+.voice {
+  display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 2px 0 8px;
+}
+.voice .muted.small { margin: 0; }
+button.mic {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; font-size: 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+  /* 长按时：不要弹出浏览器菜单、不要选中文本、不要把触摸当成滚动 */
+  user-select: none; -webkit-user-select: none; touch-action: none;
+}
+button.mic:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+button.mic[disabled] { opacity: .5; cursor: default; }
+button.mic svg { flex: none; }
+/* 录制中：红字 + 呼吸底，一眼看出"还在录，松手才发" */
+button.mic.rec {
+  color: var(--on-err); background: var(--err); border-color: var(--err);
+  animation: micPulse 1.1s ease-in-out infinite;
+}
+@keyframes micPulse { 50% { filter: brightness(0.86); } }
+@media (prefers-reduced-motion: reduce) { button.mic.rec { animation: none; } }
+.voice-play { height: 30px; max-width: 100%; min-width: 0; flex: 1 1 180px; }
+/* ── 模型选择里的「CosyVoice 音色克隆」一格 ──
+   提示行各自成行（flex-basis:100%）：这些 em 挤在开关旁边时会把勾选框顶出可视区，
+   而用户点不到的东西不算"看得见状态"。 */
+
+
+/* 场景视频页首那个「只补缺口」勾选框已删除（2026-11-23 改成后台固定行为），
+   配套的样式与处理器一起走 —— 留一条注释说明类名反而会让"没有残留"的检查永远红。 */
+.voiceWarn {
+  flex-basis: 100%; margin: 2px 0 0; font-size: 12px; line-height: 1.5;
+  color: var(--warn); border-left: 2px solid var(--warn); padding-left: 8px;
+}
+
 /* ── 开始生成步骤条 ── */
 .stepbar { margin-bottom: 14px; }
+/* 「正在进行【X】任务」：按钮置灰的理由写在按钮下面一行。用 --run（生成中那个蓝），
+   不用 --warn —— 任务在跑不是故障，报警色会让人以为出了问题。 */
+.runningNote {
+  margin: 8px 0 0; font-size: 12px; line-height: 1.6; color: var(--run);
+  border-left: 2px solid var(--run); padding-left: 8px;
+}
+.runningNote code { font-size: 11px; opacity: .85; }
 .steps { display: flex; align-items: stretch; gap: 4px; flex-wrap: wrap; }
 .step {
   flex: 1; min-width: 108px; border: 1px solid var(--line); border-radius: 8px;

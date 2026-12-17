@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import pytest
 
-from fastvideo.core.schema import BaseInfo, Script
-from fastvideo.core.script_text import (
+from fastvideo4.core.schema import BaseInfo, Scene, Script
+from fastvideo4.core.script_text import (
     quoted_spans,
     render_script_text,
     revise_landed,
     script_signature,
 )
-from fastvideo.providers.fake import FakeTextProvider, fake_script
+from fastvideo4.providers.fake import FakeTextProvider, fake_script
 
 FEEDBACK = "给 char_queen 添加对话，女儿国国王对唐僧说：「圣僧何不留下，与我共享繁华」"
 
@@ -41,7 +41,7 @@ def test_render_parse_roundtrip_survives_a_bracketed_title():
     非贪婪正则把 title 切成「《唐僧动凡心吗」、rest 以「》 · 」开头 → 风格被当成时长、
     时长被当成画幅，整份稿子判为格式错误。于是"✎ 编辑剧本稿"和按 prompt 改写**都**保存不了。
     """
-    from fastvideo.core.script_text import parse_script_text
+    from fastvideo4.core.script_text import parse_script_text
 
     s = _script()
     s.title = "《唐僧动凡心吗》"  # 模型的真实输出形状
@@ -102,6 +102,52 @@ def test_signature_ignores_version_but_sees_dialogue():
     assert script_signature(a) != script_signature(c), "title 被清空必须算改动"
 
 
+def test_signature_sees_scene_split_even_when_every_shot_is_identical():
+    """**拆场景必须算改动**（用户实测的漏判，run_20261117_174928）。
+
+    旧判据把镜头拍平比较，不看场景归属与地点：于是"同样 14 个镜头从 1 个场景拆成
+    3 个不同地点的场景"被判成"剧本内容一处都没变（只有版本号在动）"，整份改写被丢弃。
+    用户那句「优化剧本，改为多个场景：天庭办公室，都市街头，人才市场」就是这么没了的。
+
+    为什么场景非算不可：一个场景 = 一个时空，它决定 m2 画几张布景图、`group_scenes`
+    切出几段视频、以及哪些已付费片段要重做 —— 按本函数自己的定义（"改动会花钱的字段"），
+    场景本来就该在指纹里，是旧版漏了。
+    """
+    one = _script()
+    three = one.model_copy(deep=True)
+    # 收齐**所有**场景的镜头再重新分组：只搬 scenes[0] 会把别的场景整块丢掉，
+    # 那才是真的改了内容（第一版就栽在这里，测试红得有道理）
+    shots = [sh for sc in three.scenes for sh in sc.shots]
+    assert len(shots) >= 2, "用例前提：至少两个镜头才拆得开"
+    summary = three.scenes[0].summary
+    locs = ["天庭办公室", "都市街头"]
+    parts = [shots[:1], shots[1:]]
+    three.scenes = [
+        Scene(
+            scene_id=f"scene_{i + 1}",
+            title=loc,
+            location=loc,
+            time_of_day="日",
+            summary=summary,
+            shots=p,
+        )
+        for i, (loc, p) in enumerate(zip(locs, parts))
+    ]
+    # 镜头与台词**一个字节都没动**：只换了分组。
+    # 注意比较的是集合而不是顺序 —— 重新分组后 `all_shots()` 的展开顺序本来就会变，
+    # 那正是这次改动的内容，不该被当成"台词被改过"。
+    assert sorted(d.text for s in one.all_shots() for d in s.dialogues) == sorted(
+        d.text for s in three.all_shots() for d in s.dialogues
+    )
+    assert sorted(s.shot_id for s in one.all_shots()) == sorted(
+        s.shot_id for s in three.all_shots()
+    )
+
+    assert script_signature(one) != script_signature(three), "拆场景被指纹看成了'没改'——回归"
+    landed, reasons = revise_landed(one, three, "改为多个场景：天庭办公室，都市街头，人才市场")
+    assert landed, reasons
+
+
 def test_revise_landed_flags_a_noop():
     """v3→v4 那种"只动 version"的空转必须被判为**未落地**。"""
     old = _script()
@@ -127,7 +173,7 @@ def test_revise_landed_passes_when_line_added():
     old = _script()
     text = render_script_text(old)
     target = next(sh.shot_id for sh in old.all_shots() if sh.type.value == "dialogue")
-    from fastvideo.core.script_text import parse_script_text
+    from fastvideo4.core.script_text import parse_script_text
 
     new_text = _add_dialogue(
         text, target, old.characters[-1].character_id, "圣僧何不留下，与我共享繁华"
@@ -143,7 +189,7 @@ def test_revise_landed_passes_when_line_added():
 # ─────────────────── 改写流程：空转必须失败，不能报"已重写" ───────────────────
 async def test_rewrite_reports_noop_instead_of_claiming_success(cfg, storage, ledger):
     """模型把稿子原样吐回来（实测形状）→ 返回未落地原因，**不**当成成功。"""
-    from fastvideo.modules.m1_scripting import rewrite_script_text
+    from fastvideo4.modules.m1_scripting import rewrite_script_text
 
     old = _script()
     text = render_script_text(old)
@@ -155,8 +201,8 @@ async def test_rewrite_reports_noop_instead_of_claiming_success(cfg, storage, le
 
 
 async def test_rewrite_accepts_a_real_edit(cfg, storage, ledger):
-    from fastvideo.core.script_text import parse_script_text
-    from fastvideo.modules.m1_scripting import rewrite_script_text
+    from fastvideo4.core.script_text import parse_script_text
+    from fastvideo4.modules.m1_scripting import rewrite_script_text
 
     old = _script()
     text = render_script_text(old)
@@ -177,9 +223,9 @@ async def test_rewrite_accepts_a_real_edit(cfg, storage, ledger):
 
 async def test_revise_script_raises_and_writes_nothing_on_noop(cfg, storage, ledger, jobs):
     """端到端：`stages.revise_script` 在空转时抛 `ReviseNotApplied`，旧剧本原样保留。"""
-    from fastvideo.core import stages
-    from fastvideo.core.scriptio import ReviseNotApplied
-    from fastvideo.providers.base import Capability
+    from fastvideo4.core import stages
+    from fastvideo4.core.scriptio import ReviseNotApplied
+    from fastvideo4.providers.base import Capability
 
     old = _script()
     storage.save_json("script.json", old.model_dump(mode="json"))
@@ -197,8 +243,8 @@ async def test_revise_script_raises_and_writes_nothing_on_noop(cfg, storage, led
 
 async def test_revise_script_keeps_title_and_base_info(cfg, storage, ledger, jobs):
     """title / base_info 由**解析器**从旧剧本继承 —— 模型再也无法顺手清空它。"""
-    from fastvideo.core import stages
-    from fastvideo.providers.base import Capability
+    from fastvideo4.core import stages
+    from fastvideo4.providers.base import Capability
 
     old = _script()
     cid = old.characters[-1].character_id

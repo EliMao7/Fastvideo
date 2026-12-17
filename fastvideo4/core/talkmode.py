@@ -1,0 +1,215 @@
+"""口型「模式 ↔ 通道」的唯一映射表（2026-10-11 五次定档）。
+
+**为什么要有这个文件**（这条 bug 真的烧过两次钱）：本项目把"用哪个模型做口型"抄成了两份 ——
+一份藏在 `talk_mode` 的取值里，一份写在 `configs/*.yaml` 的 `providers.talk` 路由里。两边
+只要有一次没成对改，后果不是报错而是**静默降级**：对白镜头先过 m4 花一份运动片段的钱，再被
+口型通道拒收（或根本拿不到片段），最终成片一条口型都没有，而"生成镜头视频"步骤因缺口永远
+不绿、"拼接成片"卡在待处理（`run_20261002_235904`、`run_20261011_164152` 两次实测）。
+
+现在收成一份：**模式的语义就是通道的输入形态**。谁需要知道口型怎么走，都从这里读：
+
+- `m4_shots.shots_need_i2v` → `needs_clip_for_dialogue()`（要不要为对白镜头出运动片段）
+- `m6_talk`           → `voices_script()` / `accepts_last_frame()`
+- `core/cost`         → `provider_name()`（预估与 ¥/秒红线取**实际那条通道**的单价）
+- `core/stages`       → `provider_name()` / `fallback_name()`（装配主通道与兜底）
+- `core/progress`     → `lipsync_required()`（没口型到底算缺口还是算完成）
+- `app/api`           → `channel()`（显示语义由后端给，JS 不抄第二份）
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+TalkMode = Literal["scripted_talk", "audio_overlay"]
+
+#: **C 链的音轨恒为模型自己的**（没有"换回我们的 TTS 母带"这个选项，`voice_source`
+#: 这个旋钮已于 2026-11-25 整体删除）。这不是简化，是实测翻的案 —— 留在这里是为了防止
+#: 有人再把旋钮加回来。C 链的口型是模型**对着自己发声的节奏**画的，换成我们的母带就是
+#: 声画两张皮。`run_20261011_231024` 逐镜量过（嘴部运动能量 × 音频包络，取相关最大时的平移量）：
+#:     镜头        clip    母带   母带要对齐嘴型需延后
+#:     shot_1_2   4.04s  2.53s   +0.83s
+#:     shot_2_1   3.02s  1.65s   +2.17s
+#:     shot_2_2   3.02s  1.65s   +1.50s
+#:     shot_3_1   4.04s  2.19s   +0.00s
+#:     shot_3_2   4.04s  2.72s   +0.00s
+#: ① 语音领先口型最多 2.2 秒，观众一定看得出来；② **偏移不是常数**，"给母带加固定 delay"
+#: 修不好（而且这把尺子在人眼确认过的素材上本就会假阴性，见 INTEGRATION"口型度量证伪与
+#: 重建"，不能拿它做自动对齐依据）。想要全片音色统一，现成的抓手是**角色页录的语音**
+#: 走 `reference_audio`（`core/voiceref.py`），不是换音轨。
+
+
+@dataclass(frozen=True)
+class TalkChannel:
+    """一条口型链路：模式名 + 它实际调用的通道 + 这条链路对上下游的要求。"""
+
+    mode: str
+    label: str  # 前端显示的**通道名**（用户看得懂的那个，不是内部模式串）
+    provider: str | None  # factory 里的 provider 名；audio_overlay 不需要通道
+    model_key: str  # configs `models:` 里可覆盖该通道模型名的键
+    default_model: str
+    eats: str  # 输入形态（人话，进前端说明与事件 hint）
+    needs_clip_for_dialogue: bool  # 对白镜头是否要过 m4 出运动片段
+    voices_script: bool = False  # 台词写进提示词、由模型自己发声（C 链的特征）
+    accepts_last_frame: bool = False  # 通道支持首尾帧锁起止
+    #: 同一条链路上的**其它可选模型**（同协议、同输入形态，只是快慢/档位不同）。
+    #: 例：C 链的 `wan3.0-video-prime` 是优速版，与 `wan3.0-video` 走同一个 provider、
+    #: 同一套 media 协议，所以它是"同一条链的另一个模型"，**不是**新模式 ——
+    #: 为它新开一个 mode 就要把 needs_clip/voices_script 那套语义抄第二份。
+    alt_models: tuple[str, ...] = ()
+    note: str = ""  # 取舍说明（前端/文档同一份）
+
+    def models(self) -> tuple[str, ...]:
+        """本链路可选的全部模型（默认档在前）。"""
+        return (self.default_model,) + tuple(self.alt_models) if self.default_model else ()
+
+
+TALK_CHANNELS: dict[str, TalkChannel] = {
+    "scripted_talk": TalkChannel(
+        mode="scripted_talk",
+        label="wan3.0-video",
+        provider="dashscope_wan30_talk",
+        model_key="dashscope_wan30_talk",
+        default_model="wan3.0-video",
+        eats="图片 + 提示词（内含台词）→ 口型+动作一体",
+        needs_clip_for_dialogue=False,
+        voices_script=True,
+        accepts_last_frame=True,
+        # 优速版：同协议同输入形态，只是出片更快 → 同一条链的另一个模型，不是新模式
+        alt_models=("wan3.0-video-prime",),
+        note=(
+            "一次调用出**口型 + 动作 + 自带音轨**，原生 1080P、显式 9:16，最快也最像"
+            "商业管线。想统一某个角色的嗓子：去角色页「按住说话」录一段，它会作为音色参考"
+            "发进同一次调用（音轨仍是模型自己发声，锁的是音色）。官方 `first_frame/last_frame` "
+            "与 `reference_audio` **互斥** → 用严格首尾帧锁起止构图就不能同时喂音色参考。"
+        ),
+    ),
+    "audio_overlay": TalkChannel(
+        mode="audio_overlay",
+        label="不做口型",
+        provider=None,
+        model_key="",
+        default_model="",
+        eats="只叠音轨（m6 整步跳过）",
+        needs_clip_for_dialogue=True,
+        note=(
+            "显式放弃口型的**唯一**方式：教学零成本演示与四臂消融都靠它"
+            "（`configs/ablations/*.yaml` 统一设成本值，以便只比一致性、不比口型）。"
+            "其余模式下「对白镜头没有口型」永远是缺口而不是完成。"
+        ),
+    ),
+}
+
+#: 每条模式**允许**的通道覆盖（yaml 的 `providers.talk.default` 只有形态相容才算有效覆盖）。
+#: 例：同一形态内换供应商（如旧 B 链的 videoretalk ↔ 可灵）是合法的；跨形态换成
+#: wan2.2-s2v 则会被静默拒收视频 —— 那正是历史上的错配，这里直接判它无效。
+#: （fal InfiniteTalk 已于 2026-11-04 移除：账户 403 锁死，且口型主通道早已是 wan3.0 自带。）
+_MODE_ALLOWED_PROVIDERS: dict[str, frozenset[str]] = {
+    "scripted_talk": frozenset({"dashscope_wan30_talk"}),
+    "audio_overlay": frozenset(),
+}
+
+
+def channel(mode: str) -> TalkChannel:
+    """按模式取通道规格；**认不出的模式串一律按 C 链处理**（不 500，也不静默变成没口型）。
+
+    为什么不回落到 audio_overlay：那会把"要口型"静默变成"没口型"，正是本文件注释里
+    两次烧钱的形状。A/B 链模式串已于 2026-11-04 随通道删除，读到它们的只剩旧 run_meta。
+    不抛错的理由不变：看板不该因为一条历史字符串就打不开。
+    """
+    return TALK_CHANNELS.get(mode or "", TALK_CHANNELS["scripted_talk"])
+
+
+def shots_need_last_frame(script: Any, talk_mode: str, scene_mode: str = "auto") -> list[Any]:
+    """要产尾帧的镜头集合（m3 产尾帧、frames 步缺口、看板覆盖率共用这一个判据）。
+
+    尾帧**只在会被用到的地方产**（每张 ≈¥0.2，产了不用就是白烧）：
+
+    - 场景级生成开着（scripted_talk + scene_mode != off）：只有走**首尾帧形态**的组
+      需要尾帧（规则3：≤1 角色且无对白），取每组的**末镜**（尾帧锁的是结束态）。
+      走参考形态的组由模型自己画中间帧，不需要尾帧。
+    - 场景级生成关着（economy / A 链 / B 链 / 手动 off）：回到逐镜头路径，
+      需要运动片段的镜头都要尾帧（m4 发 last_frame）；C 链对白镜头的画面由口型
+      通道直出且该通道吃尾帧，也要。
+    """
+    from fastvideo4.core.scenegroup import MODE_FIRST_LAST, choose_input_mode, group_scenes
+    from fastvideo4.modules.m4_shots import shots_need_i2v
+
+    want: set[str] = set()
+    scene_active = talk_mode == "scripted_talk" and scene_mode != "off"
+    if scene_active:
+        shots_by_id = {sh.shot_id: sh for sh in script.all_shots()}
+        for g in group_scenes(script):
+            dlg = any(bool(shots_by_id[sid].dialogues) for sid in g.shot_ids if sid in shots_by_id)
+            mode, _why = choose_input_mode(
+                g, has_dialogue=dlg, has_first_frames=True, forced=scene_mode
+            )
+            if mode == MODE_FIRST_LAST and g.shot_ids:
+                want.add(g.shot_ids[-1])
+    else:
+        want |= {s.shot_id for s in shots_need_i2v(script, talk_mode)}
+        if accepts_last_frame(talk_mode):
+            want |= {s.shot_id for s in script.all_shots() if s.dialogues}
+    return [s for s in script.all_shots() if s.shot_id in want]
+
+
+def needs_clip_for_dialogue(mode: str) -> bool:
+    """对白镜头是否需要 m4 的运动片段（决定这份钱花不花）。"""
+    return channel(mode).needs_clip_for_dialogue
+
+
+def voices_script(mode: str) -> bool:
+    """台词是否进提示词由模型发声（C 链）。这类产物自带音轨，音轨来源要显式决定。"""
+    return channel(mode).voices_script
+
+
+def accepts_last_frame(mode: str) -> bool:
+    return channel(mode).accepts_last_frame
+
+
+def lipsync_required(mode: str) -> bool:
+    """本模式是否要求对白镜头出口型产物 —— `progress.lipsync_coverage` 的唯一判据。"""
+    return channel(mode).provider is not None
+
+
+def provider_name(cfg: Any, mode: str) -> str | None:
+    """本模式实际应装配的 provider 名。
+
+    优先用 yaml `providers.talk.default`，但**仅当它与本模式的输入形态相容**——
+    这样 configs 仍是"换供应商"的正规入口（某家账户被锁时可以改路由换供应商），
+    而跨形态错配（模式要图片、通道只吃视频）不再有可能发生。
+    """
+    ch = channel(mode)
+    if ch.provider is None:
+        return None
+    route = (getattr(cfg, "routing", None) or {}).get("talk")
+    want = getattr(route, "default", "") if route else ""
+    if want and want in _MODE_ALLOWED_PROVIDERS.get(ch.mode, frozenset()):
+        return want
+    return ch.provider
+
+
+def fallback_name(cfg: Any, mode: str) -> str | None:
+    """兜底通道名：形态必须同样相容，否则"兜底"等于第二次失败。"""
+    ch = channel(mode)
+    if ch.provider is None:
+        return None
+    route = (getattr(cfg, "routing", None) or {}).get("talk")
+    fb = getattr(route, "fallback", None) if route else None
+    if (
+        fb
+        and fb in _MODE_ALLOWED_PROVIDERS.get(ch.mode, frozenset())
+        and fb != provider_name(cfg, mode)
+    ):
+        return fb
+    return None
+
+
+# `tier_conflict()` 已于 2026-11-25 整体删除（连同 `/api/.../estimate` 的 `tier_warning`
+# 字段与新建任务页那条永不出现的红幅）。它最后只剩一条告警："选了我们的配音会声画错位
+# 0～2.2 秒" —— 而音轨现在恒为模型原声（见上面那段测量表），告警的对象不存在了，
+# 函数变成恒返回空串、前端那个 `v-if` 永远为假。此前它也删过两句同类告警：
+#   ① "480P 不锁脸"（2026-10-17，随 480P 开锁脸作废）；
+#   ② "音色由模型定，同一角色跨镜头可能不同"（2026-10-18，按用户要求去掉；且每个有对白的
+#      场景组现在都把说话人的音色样本发进 `reference_audio`，见 `core/voiceref.py`）。
+# 教训是"判据改了、文案没跟着改"，而不是"要加一句提示"——所以这里不留壳，只留这段记录。

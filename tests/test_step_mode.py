@@ -17,12 +17,12 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from test_board_api import _mk_run
 
-import fastvideo.app.api as api_mod
-from fastvideo.core import progress as prog
-from fastvideo.core import tasklock
-from fastvideo.core.config import load_config
-from fastvideo.core.schema import BaseInfo, Script
-from fastvideo.core.storage import RunStorage
+import fastvideo4.app.api as api_mod
+from fastvideo4.core import progress as prog
+from fastvideo4.core import tasklock
+from fastvideo4.core.config import load_config
+from fastvideo4.core.schema import BaseInfo, Script
+from fastvideo4.core.storage import RunStorage
 
 
 @pytest.fixture
@@ -263,8 +263,8 @@ def _png(w=200, h=400, color=(10, 200, 10)):
 
 async def test_five_step_chain_fills_only_gaps(cfg, outdir, tmp_path):
     """离线全链路：逐步点五次跑通；中途删一张角色图 → 回到 chars 且只补那一个。"""
-    from fastvideo.app.cli import _run_step
-    from fastvideo.core.stages import build_context
+    from fastvideo4.app.cli import _run_step
+    from fastvideo4.core.stages import build_context
 
     cfg.fake = True
     cfg.use_reference_keyframes = True  # 让首帧真的消费定妆照，血缘才有 char 边
@@ -296,7 +296,7 @@ async def test_five_step_chain_fills_only_gaps(cfg, outdir, tmp_path):
     # 「开始生成」只可能产出**场景片段**：逐镜头 clips/shot_*、talk/shot_* 是"首帧图→
     # 单镜头短片"那条老路的产物，本项目已不再走它（一段戏切成互不连贯的短片，正是
     # "镜头之间像瞬移"的根源）。留着断言是为了防止谁把兜底路径又接回正常流程。
-    from fastvideo.core.scenegroup import group_scenes as _gs
+    from fastvideo4.core.scenegroup import group_scenes as _gs
 
     script = Script.model_validate(storage.load_json("script.json"))
     groups = _gs(script)
@@ -307,8 +307,8 @@ async def test_five_step_chain_fills_only_gaps(cfg, outdir, tmp_path):
     assert not list((storage.root / "talk").glob("shot_*.mp4")), "口型由 wan3.0 自带，不再单出"
     # 参考形态的组**一张首帧都不许画**：模型从立绘/空景图起画，首帧没进过任何请求，
     # 画它等于白烧 t2i 钱（用户明确要的简化：不走"首帧图→分镜视频"那条路）。
-    from fastvideo.core.assets import refs_on_disk
-    from fastvideo.core.scenegroup import MODE_REFERENCE, choose_input_mode
+    from fastvideo4.core.assets import refs_on_disk
+    from fastvideo4.core.scenegroup import MODE_REFERENCE, choose_input_mode
 
     for g in groups:
         mode, _why = choose_input_mode(
@@ -334,48 +334,51 @@ async def test_five_step_chain_fills_only_gaps(cfg, outdir, tmp_path):
     assert rep.next.id == "chars" and rep.next.missing == ["c1"]
     await _run_step(ctx, storage, cfg, meta, rep.next)
     assert (storage.root / "assets" / "char_c1.png").exists()
-    # 补完空缺后**再点一次**才推进；且因为首帧消费过旧定妆照，它们已被血缘标 stale
-    rep = prog.compute_progress(storage, meta, cfg)
-    assert rep.next.id == "scene_videos"  # 消费过旧定妆照的帧/片段沿血缘 stale → 回到这一步
-    stale_shots = set(rep.next.stale)  # 场景视频步的 stale 存的是 shot_id
-    c1_shots = {
-        sh.shot_id
-        for sc in Script.model_validate(storage.load_json("script.json")).scenes
-        for sh in sc.shots
-        if "c1" in sh.characters
-    }
-    assert stale_shots and c1_shots <= stale_shots, (
-        f"消费过 c1 的镜头必须作废：stale={sorted(stale_shots)} c1={sorted(c1_shots)}"
-    )
-    from fastvideo.core.scenegroup import group_scenes
+    from fastvideo4.core.scenegroup import group_scenes
 
-    same_group_as_c1 = set()
-    for g in group_scenes(Script.model_validate(storage.load_json("script.json"))):
-        if set(g.shot_ids) & c1_shots:
-            same_group_as_c1 |= set(g.shot_ids)
-    assert stale_shots <= same_group_as_c1, (
-        f"与 c1 不同组的镜头不该被作废：stale={sorted(stale_shots - same_group_as_c1)}"
+    script2 = Script.model_validate(storage.load_json("script.json"))
+    c1_shots = {sh.shot_id for sc in script2.scenes for sh in sc.shots if "c1" in sh.characters}
+    should = {g.group_id for g in group_scenes(script2) if set(g.shot_ids) & c1_shots}
+    # rel 形如 `clips/scene_scene_1p1.mp4`（group_id 自带 scene_ 前缀 ⇒ 盘上是双前缀），
+    # 按单前缀切会得到 "_1p1"，断言恒假 —— 核算脚本就在这上面误报过"全部缺失"。
+    marked = {
+        r[len("clips/scene_") : -len(".mp4")]
+        for r in storage.stale_set()
+        if r.startswith("clips/scene_")
+    }
+    assert marked == should, (
+        f"换过定妆照的那些组必须仍被打上作废标记（卡片徽章与降级台账全靠它）："
+        f"漏了 {sorted(should - marked)}，误伤 {sorted(marked - should)}"
+    )
+    # 但**不再**因此把「场景视频」吊成缺口：这一步只补缺口，已有片段一律不重买
+    # （2026-11-23 定的产品规则）。旧契约"换脸 → 回到 scene_videos 自动重做"已作废，
+    # 要重出某一段是卡片上「↻ 重出」那次点击，不是状态机替用户决定花钱。
+    rep = prog.compute_progress(storage, meta, cfg)
+    assert rep.next.id == "compose", (
+        f"消费过旧脸的片段该被沿用而不是把本步吊成缺口，实际下一步 {rep.next and rep.next.id}"
     )
     await _run_step(ctx, storage, cfg, meta, rep.next)
+    # 旧片段照样进了成片（把它们踢出去更糟：那一整组直接从成片消失），
+    # 但成片这一层必须再记一次账 —— 看成片报告的人不该被迫去翻事件流。
+    deg = [d for d in storage.read_degradations() if d.get("what") == "final_uses_stale_clips"]
+    assert deg, f"成片沿用了 {sorted(marked)} 段旧片段却没记账"
     rep = prog.compute_progress(storage, meta, cfg)
-    # 「场景视频」一步内部就是 首尾帧→配音→场景片段：点一次把整条链补完，
-    # 首帧换了 → 消费它的场景片段沿血缘作废并在这一步里重出。
-    assert rep.next.id == "compose"  # 只剩成片 stale
-    assert sorted(storage.stale_set()) == ["final/final.mp4"]
-    await _run_step(ctx, storage, cfg, meta, rep.next)
-    assert prog.compute_progress(storage, meta, cfg).next is None
+    assert rep.next is None, f"重出成片后就没有缺口了：{rep.next and rep.next.id}"
+    assert marked and all(r.startswith("clips/scene_") for r in storage.stale_set()), (
+        "跑完全链后剩下的 stale 只可能是那些被沿用的旧片段（final 已被重出清掉标记）"
+    )
 
 
 def test_lock_released_when_endpoint_errors_after_acquire(client, outdir, monkeypatch):
     """持锁后、spawn 前抛异常必须还锁：否则死锁卡住全系统（实测发生过）。"""
-    from fastvideo.core import progress as prog_mod
+    from fastvideo4.core import progress as prog_mod
 
     _mk_run(outdir, "run_20260101_000026")
 
     def boom(*a, **k):
         raise RuntimeError("compute_progress 炸了")
 
-    # api 端点内部 `from fastvideo.core import progress as prog` → 打模块属性即可
+    # api 端点内部 `from fastvideo4.core import progress as prog` → 打模块属性即可
     orig = prog_mod.compute_progress
     monkeypatch.setattr(prog_mod, "compute_progress", boom)
     with pytest.raises(RuntimeError):  # TestClient 默认把服务端异常抛回测试
@@ -390,12 +393,12 @@ def test_lock_released_when_endpoint_errors_after_acquire(client, outdir, monkey
 
 def test_lipsync_coverage_and_verdict_merge(outdir):
     """覆盖率口径 + 判定并入：high/cinema 缺口即不合格，economy 只报告不判死。"""
-    from fastvideo.core.progress import apply_lipsync_verdict, lipsync_coverage
+    from fastvideo4.core.progress import apply_lipsync_verdict, lipsync_coverage
 
     root, script = _mk_run(outdir, "run_20260101_000042", with_final=False)
     dlg = [sh.shot_id for sc in script.scenes for sh in sc.shots if sh.dialogues]
     (root / "talk" / f"shot_{dlg[0]}.mp4").unlink()
-    cov = lipsync_coverage(RunStorage("run_20260101_000042", root=outdir), script, "v2v_overlay")
+    cov = lipsync_coverage(RunStorage("run_20260101_000042", root=outdir), script, "scripted_talk")
     assert cov["required"] and cov["missing"] == [dlg[0]]
     assert cov["with_lipsync"] == len(dlg) - 1
 
@@ -425,8 +428,8 @@ async def test_missing_last_frames_are_a_frames_step_gap(cfg, outdir):
     于是没有任何一步会再去补尾帧，m4/m6 永远退回单首帧，界面上只看到"首尾帧改造没生效"。
     尾帧**已作废**（stale）的那条路本来就能补，缺的是"从未存在"这一条。
     """
-    from fastvideo.app.cli import _run_step
-    from fastvideo.core.stages import build_context
+    from fastvideo4.app.cli import _run_step
+    from fastvideo4.core.stages import build_context
 
     cfg.fake = True
     cfg.talk_mode = "scripted_talk"  # C 链：对白镜头的画面也由口型通道出 → 同样要尾帧

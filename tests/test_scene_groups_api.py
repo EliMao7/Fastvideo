@@ -14,8 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-import fastvideo.app.api as api_mod
-from fastvideo.core.schema import BaseInfo, Scene, Script, Shot, ShotType
+import fastvideo4.app.api as api_mod
+from fastvideo4.core.schema import BaseInfo, Scene, Script, Shot, ShotType
 
 
 def _mk_run(client, outdir, run_id="run_sg"):
@@ -95,6 +95,129 @@ def test_scene_groups_lists_mode_and_options(client, outdir):
     assert g["scene_options_rel"] == {"s1": "assets/scene_s1.png"}
 
 
+def test_payload_shows_scene_and_segment_ownership(client, outdir):
+    """面板必须显式说出"这是场景几的第几个分镜"—— 归属写出来，才敢归并场景。
+
+    当初撤掉"同时空场景归并"的理由就是：合并后界面上"场景2 的镜头挂在场景1 下面"，
+    用户以为数据错了。现在归并是规则（场景 = 一个时空），顾虑改由这三个字段承担。
+    """
+    run_id = "run_sg_seg"
+    root = _mk_run(client, outdir, run_id=run_id)
+    script = Script(**json.loads((root / "script.json").read_text(encoding="utf-8")))
+    sc = script.scenes[0]
+    # 同一时空写成一长串镜头（40s）→ 系统切成几个分镜；地点只有一个
+    sc.shots = [
+        Shot(
+            shot_id=f"s1_{i:02d}",
+            scene_id="s1",
+            type=ShotType.SCENERY,
+            action=f"空街 {i}",
+            characters=["c1"],
+            duration_sec=5.0,
+        )
+        for i in range(1, 9)
+    ]
+    (root / "script.json").write_text(script.model_dump_json(), encoding="utf-8")
+
+    groups = client.get(f"/api/runs/{run_id}/scene-groups").json()["groups"]
+    assert len(groups) == 2, [g["group_id"] for g in groups]
+    assert [g["segment_no"] for g in groups] == [1, 2]
+    assert all(g["segment_total"] == 2 for g in groups)
+    assert all(g["scene_no"] == 1 and g["scene_root"] == "s1" for g in groups)
+    assert all(g["scene_ids"] == ["s1"] for g in groups)
+
+
+def test_candidate_portraits_land_on_the_right_character(client, outdir):
+    """候选立绘按角色归组：id 里带下划线时也不能切错（`char_1_t0_0` 的角色是 `char_1`）。
+
+    生成端 `_cand_name()` 写的是 `_cand_char_{cid}_t{take}_{cand}.png`，而 cid 本身就带
+    下划线（真实 run 全是 `char_1` 这种）。解析端以前用 `rsplit("_", 1)` 只切末段，键变成
+    `char_1_t0` → 对不上任何角色 → 场景视频面板的候选列表**恒空**。
+    """
+    run_id = "run_sg_cand"
+    root = _mk_run(client, outdir, run_id=run_id)
+    # 给剧本补一个 id 带下划线的角色，并让它进本场（否则不会出现在 char_options 里）
+    script = Script(**json.loads((root / "script.json").read_text(encoding="utf-8")))
+    script.characters.append(
+        {
+            "character_id": "char_9",
+            "name": "乙",
+            "appearance": "灰衣女",
+            "gender": "female",
+            "age_band": "adult",
+        }
+    )
+    script.scenes[0].shots[0].characters = ["c1", "char_9"]
+    (root / "script.json").write_text(script.model_dump_json(), encoding="utf-8")
+    for cid in ("c1", "char_9"):
+        for i in range(2):
+            Image.new("RGB", (64, 64), (30, 40, 50)).save(
+                root / "assets" / f"_cand_char_{cid}_t0_{i}.png"
+            )
+        Image.new("RGB", (64, 64), (30, 40, 50)).save(root / "assets" / f"char_{cid}.png")
+
+    g = client.get(f"/api/runs/{run_id}/scene-groups").json()["groups"][0]
+    opts = g["char_options"]
+    assert len(opts["c1"]["candidates"]) == 2, opts["c1"]
+    assert len(opts["char_9"]["candidates"]) == 2, opts["char_9"]
+    # 键不许带上 take/cand 的尾巴（那会造出一个不存在的"角色"，列表恒空）
+    assert not [k for k in opts if "_t" in k], list(opts)
+    assert all("char_9" in r for r in opts["char_9"]["candidates_rel"]), opts["char_9"]
+
+
+def test_scene_group_asset_urls_are_versioned_and_move_when_replaced(client, outdir):
+    """场景视频面板里每一张图的 URL 都带版本戳，且**图一换戳就换**。
+
+    用户报的现象：场景图重画/上传换图之后，场景视频单元里那张背景还是老的。
+    根因不在血缘（`record_regeneration` 会把下游片段标脏，那半直是好的），而在 URL：
+    看板走 `_artifact`（`?v=` 纳秒戳 → 强制重新拉取），而这份 payload 当初走裸 `_url` ——
+    文件路径不变，浏览器就端出缓存里那张旧图，看上去"没有自动更新"。
+    """
+    import os
+
+    root = _mk_run(client, outdir)
+    # 一张落选候选（面板的 ✔ 改选列表用的就是它）
+    Image.new("RGB", (64, 64), (7, 7, 7)).save(root / "assets" / "_cand_char_c1_t0_0.png")
+    (root / "clips" / "scene_s1.mp4").write_bytes(b"clip-v1")
+
+    def urls() -> dict[str, str]:
+        g = client.get("/api/runs/run_sg/scene-groups").json()["groups"][0]
+        return {
+            "scene": g["scene_options"]["s1"],
+            "char": g["char_options"]["c1"]["portrait"],
+            "cand": (g["char_options"]["c1"]["candidates"] or [None])[0],
+            "first": g["first_frame"],
+            "last": g["last_frame"],
+            "clip": g["clip"],
+        }
+
+    before = urls()
+    missing = [k for k, v in before.items() if not v or "?v=" not in v]
+    assert not missing, f"这些格子没有缓存破坏戳：{missing}"
+
+    for rel, bump in (
+        ("assets/scene_s1.png", 1),
+        ("assets/char_c1.png", 2),
+        ("assets/_cand_char_c1_t0_0.png", 3),
+        ("storyboard/shot_s1_01.png", 4),
+        ("storyboard/shot_s1_01_last.png", 5),
+        ("clips/scene_s1.mp4", 6),
+    ):
+        p = root / rel
+        if p.suffix == ".png":
+            Image.new("RGB", (64, 64), (bump * 10, 20, 30)).save(p)
+        else:
+            p.write_bytes(f"clip-v{bump}".encode())
+        st = p.stat()
+        # 显式推进 mtime：替换发生在同一秒内时，秒级戳会算出同一个 v（→ 又是旧图）
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + bump * 1_000_000_000))
+
+    after = urls()
+    for k in before:
+        assert after[k] != before[k], f"{k} 换图后 URL 没变 → 浏览器会继续用缓存的旧图"
+        assert after[k].split("?")[0] == before[k].split("?")[0], "只有版本戳变，路径不许变"
+
+
 def test_patch_scene_group_validates_refs_and_caps(client, outdir):
     _mk_run(client, outdir)
     ok = client.patch(
@@ -131,7 +254,7 @@ def test_generate_frames_writes_both_and_refuses_empty_prompts(client, outdir, m
             )
         return ["storyboard/x.png"]
 
-    from fastvideo.modules import m4_scene
+    from fastvideo4.modules import m4_scene
 
     monkeypatch.setattr(m4_scene, "generate_group_frames", fake_gen)
     monkeypatch.setattr(api_mod, "_require_idle", lambda action: None)
@@ -153,7 +276,7 @@ def test_delete_scene_clip_invalidates_downstream(client, outdir):
     clip.write_bytes(b"x" * 64)
     (root / "final").mkdir(exist_ok=True)
     (root / "final" / "final.mp4").write_bytes(b"y" * 64)
-    from fastvideo.core.storage import RunStorage
+    from fastvideo4.core.storage import RunStorage
 
     RunStorage("run_sg", root=root.parent).record_regeneration(
         "clips/scene_s1.mp4", ["script.json"], reason="t"
@@ -178,7 +301,7 @@ def test_prompt_edit_roundtrip_and_revert_to_default(client, outdir):
     否则改坏了只能手抄默认模板 —— 而默认模板会随剧本变化，抄回来的很快就又是旧的。
     """
     root = _mk_run(client, outdir)
-    from fastvideo.core.storage import RunStorage
+    from fastvideo4.core.storage import RunStorage
 
     st = RunStorage("run_sg", root=root.parent)
     gid = "s1"

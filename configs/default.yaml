@@ -1,4 +1,4 @@
-# FastVideo 默认供应商路由与生成参数（对应 TDD §10）
+# FastVideo4 默认供应商路由与生成参数（对应 TDD §10）
 # 2026-08 起默认全百炼单 KEY 栈（性价比选型），文本走模型市场专属端点。
 providers:
   text: {default: dashscope_qwen, fallback: deepseek}
@@ -13,26 +13,15 @@ providers:
   # 图生视频只有 wan3.0 一条路（场景级生成 = 一次调用出一段带口型的戏）。wan2.2 旧协议
   # 与 siliconflow 兜底都已删除：混进别的模型等于把同一秒画面切成互不连贯的短片。
   i2v: {default: dashscope_wan27_i2v}
-  # 口型通道（2026-10-11 **五次定档**：口型模式就是通道选择器，唯一映射表在
-  # `fastvideo/core/talkmode.py`；口型恒为 wan3.0 场景生成自带，不再有可选项）
-  #   s2v_direct    = **A 链** `dashscope_wan22_s2v`：百炼 wan2.2-s2v 数字人（官方 API 参考
-  #     help.aliyun.com/zh/model-studio/wan-s2v-api：单张图片 + 音频 → 说话视频，
-  #     480P ¥0.5/秒、720P ¥0.9/秒，新账号 100 秒免费额度，并发 1）。
-  #     优点：吃**我们的**语音 → 全片音色一致、且对白镜头不过 i2v（省一份运动费）；
-  #     缺点：只能单人同屏、只到 720P、画面由模型从静帧重新发明（不出动作视频）。
-  #   v2v_overlay   = **B 链** `dashscope_videoretalk`：m4 的 1080P 运动片段 + 音频 →
-  #     只重绘嘴部（¥0.08/秒 + 新账号 1800 秒免费额度）。不重画画面 → 身份继承 m3 锁脸，
-  #     输出分辨率/帧率=输入（1080P 不降级）；代价是两段付费、链路最慢，
-  #     且要求运动片段边长 ≥640 → 480P 档用不了。
+  # 口型只有两条路（唯一映射表在 `fastvideo4/core/talkmode.py`，模式即通道）：
   #   scripted_talk = **C 链** `dashscope_wan30_talk`：首帧 + **提示词（台词写在里面）** →
-  #     一条调用出口型 + 动作 + 音轨，原生 1080P、显式 9:16，且是唯一能做**多人同屏各自
-  #     对口型**的链路。音轨恒为模型原声（嘴型与声音同轨）。
-  #     本链**没有兜底通道**（fal 要音频、videoretalk/kling 要视频，都不吃"纯提示词自发声"）。
+  #     一条调用出口型 + 动作 + 自带音轨，原生 1080P、显式 9:16，也是唯一能做**多人同屏
+  #     各自对口型**的链路。音轨恒为模型原声（嘴型与声音同轨，换母带就会声画两张皮）。
+  #     **没有兜底通道**：第三方口型（fal.ai InfiniteTalk、可灵）与 A/B 链（wan2.2-s2v、
+  #     videoretalk、wan2.7 driving_audio）已于 2026-11-04 全部移除 —— 主通道失败即降级
+  #     I2V+叠音并落 degradations.json，看板红标可见，绝不"换道重试"成第二次同形失败。
   #   audio_overlay = 不做口型，m7 只叠音轨（教学零成本演示与四臂消融用它）。
-  # 本路由的 default/fallback 现在**只在形态相容时**作为"换供应商"的覆盖（例：B 链把
-  # videoretalk 换成 fal 的 /video-to-video）；形态不相容的名字会被忽略。这是为了消灭
-  # "模式与路由各写一份、漂一次就静默降级"的老失效（run_20261002_235904、run_20261011_164152）。
-  talk: {default: dashscope_wan22_s2v, fallback: fal_infinitalk}
+  talk: {default: dashscope_wan30_talk}
   # 配音（2026-10-05 定档）：主 = 百炼 cosyvoice-v2，兜底 = 免费 edge-tts。
   # 换掉"480P 档用 edge-tts"的理由：用户听片反馈"人物音频很奇怪"，实测根因是
   # ① 旧音色池写的是无后缀的 v1 音色名 → 配 cosyvoice-v2 全句 418 → 悄悄降级 edge-tts；
@@ -60,13 +49,19 @@ generation:
   #      就把它留空；`.env` 的 FV3_TALK_MODEL 是专家级覆盖，优先级最高（通道自己会拒绝错输入）。
   #   2. run 实际生效的模式取自 **run_meta.json**（建任务那一刻定死），改 yaml/env 都不会
   #      追改已经建好的 run。
-  # C 链（scripted_talk）的音轨来源：**model = 保留模型自发声（默认）** | master = 换回我们的配音
-  # 为什么默认用模型原声：口型是模型**对着自己发声的节奏**画的，换母带就必然声画分家 ——
-  # run_20261011_231024 逐镜量到语音领先口型 0～2.2 秒，**且每镜偏移不同**，加固定延迟也修不齐
-  # （测量表在 core/talkmode.py 的 DEFAULT_VOICE_SOURCE 上方）。
-  # master 的诱惑是全片音色统一（官方 first_frame/last_frame 与 reference_audio **互斥**，
-  # 锁脸就不能克隆音色），代价是嘴不上：要"音色统一 **且** 嘴型对着这条配音"，
-  # 正确的链路是 v2v_overlay（videoretalk 对着我们的母带重画嘴），不是在这里换音轨。
+  # C 链（scripted_talk）的音轨**恒为模型原声**，不再有来源开关：口型是模型对着自己发声的
+  # 节奏画的，换回我们的 TTS 母带就必然声画分家 —— run_20261011_231024 逐镜量到语音领先口型
+  # 0～2.2 秒且每镜偏移不同，加固定延迟也修不齐（测量表在 core/talkmode.py 顶部注释里，
+  # 那里也写着"为什么别把这个旋钮加回来"）。
+  # `voice_source` 与 FV3_VOICE_SOURCE 已于 2026-11-25 删除：它们承载的 master 换轨链早已
+  # 不可达（load_config 把值钉死、面板字段进"收下并忽略"清单），而 m6/m7 各留着一段
+  # 进不去的分支 —— 留着一个选不中的选项，代价是下一个人继续以为有得选。
+  # 想统一某个角色的嗓子：去角色页「按住说话」录一段，它会作为 reference_audio 发进
+  # 同一次调用（嘴型仍对模型自己的发声节奏）。官方 first_frame/last_frame 与
+  # reference_audio **互斥**，所以严格首尾帧形态喂不进音色参考。
+  # 曾有一条 `videos_missing_only` 开关（2026-11-23 删除）：现在「开始生成 · 场景视频」
+  # 固定只补盘上没有的分组，已存在的片段（含被血缘标记待重做的）一律不重买。
+  # 要重出某一段：在场景卡片上删掉它再点开始生成。写这个键不会报错，也不会生效。
   resolution: [540, 960]        # 成片统一规格(宽,高); 720P/1080P 档由 profile_*.yaml 提到 [1080,1920]
   i2v_resolution: 480P          # wan 系 I2V 档位: 480P | 720P | 1080P
   # 首尾帧生视频：给需要运动片段的镜头额外生成一张「动作结束态」尾帧，i2v/口型时一起发。
@@ -122,12 +117,11 @@ limits:
   max_parallel_jobs: 4          # 全局异步任务并发上限; 与供应商配额取小
   per_provider_concurrency:     # 按账号实际配额调整(新账号视频并发常仅 2-5)
     dashscope: 3
-    kling: 2
   i2v_poll_timeout_min: 30
   retry_per_shot: 2
 
 models:                        # 各能力实际调用的模型名(可热更新, 无需改代码)
-  # 文本出厂默认 = **qwen3.7-flash**（百炼模型市场专属端点，见 .env 的 DASHSCOPE_TEXT_BASE_URL）。
+  # 文本出厂默认 = **qwen3.7-flash**（端点由 .env 的 DASHSCOPE_BASE_URL 决定，见 core/endpoints.py）。
   # 为什么用 flash 而不是 plus：剧本/评审是结构化 JSON 任务，flash 够用且在免费额度期（¥0）；
   # 想要更强的编剧结构就在新建任务的「模型选择」里按任务指定 qwen3.7-plus / qwen3.7-max
   # （可选清单与校验的唯一来源是 core/model_catalog.py，前端不抄第二份）。
@@ -139,21 +133,14 @@ models:                        # 各能力实际调用的模型名(可热更新,
   # 兜底/可选：wanx2.1 系异步 text2image 端点，¥0.14/张，**不支持参考图**
   # （480P 以前就是它当主路由，于是"锁脸"从未生效过一次）
   dashscope_t2i: wanx2.1-t2i-turbo
-  siliconflow_t2i: black-forest-labs/FLUX.1-dev
   # 视频: flash 档 480P ¥0.11/秒（性价比之王）
   dashscope_i2v: wan3.0-video   # 480P 档实发 i2v_resolution=480P → ¥0.3/秒
-  siliconflow_i2v: Wan-AI/Wan2.2-I2V-A14B
-  # 口型主通道: 数字人 wan2.2-s2v（480P ¥0.5/秒、720P ¥0.9/秒，新账号送 100 秒）
-  dashscope_s2v: wan2.2-s2v
-  # 口型替换(视频+音频→重对口型): 历史链路，现仅作为场景片段失败时的逐镜头兜底
-  dashscope_retalk: videoretalk
-  kling_talk: kling-v2-master
-  # ── 口型兜底通道（fal.ai 托管 MeiGen InfiniteTalk 图像端点；KEY 在 .env 的 FAL_KEY）──
-  # 模型名 = fal 端点 ID。有运动片段→自动打 /video-to-video；无片段→用 i2v 端点。
-  # 想强制只走某一端点：把 fal_talk 改成 fal-ai/infinitalk/video-to-video 即可
-  # （providers/protocols.py 认得这两种名字，台账也按各自端点分档计价）。
-  fal_talk: fal-ai/infinitalk
-  fal_talk_v2v: fal-ai/infinitalk/video-to-video
+  # （A 链 dashscope_s2v / B 链 dashscope_retalk / wan2.7 driving_audio 三个模型键已于
+  #  2026-11-04 随那三条口型链路一起删除；口型只剩 C 链 wan3.0-video，见 dashscope_i2v。）
+  # （SiliconFlow 的 FLUX.1-dev / Wan2.2-A14B 与可灵 kling-v2-master 三个备选模型键
+  #  已于 2026-11-04 随那两个供应商一起删除；t2i 兜底仍是百炼 wanx2.1-t2i-turbo。）
+  # （fal.ai InfiniteTalk 的两个端点名 fal_talk / fal_talk_v2v 已于 2026-11-04 随该通道移除；
+  # 口型因此**没有兜底通道**，失败即降级叠音，见上面的 providers.talk 注释。）
   # 语音: ¥2/万字符; 失败自动降级 edge-tts(免费)
   dashscope_tts: cosyvoice-v2
   # 视觉评审: 降价后极便宜

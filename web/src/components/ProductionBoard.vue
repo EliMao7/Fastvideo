@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
 import { sceneLabel } from '../format'
 import SceneClips from './SceneClips.vue'
@@ -192,6 +192,49 @@ async function saveDraft() {
   }
 }
 
+// ── 导入剧本：把现成的剧本文本落成原始剧本（不调模型写新剧情）──────────
+// 复用后端「保存剧本稿」那一份实现（`_apply_draft_text`），所以整理规则、台词逐字校验、
+// 血缘作废口径与手工改稿完全一致；区别只有一条：**允许这条 run 还没有剧本**。
+const importOpen = ref(false)
+const importText = ref('')
+const importBusy = ref(false)
+const importMsg = ref(null) // 失败才留在这里（成功走顶部 notice：卡片会随剧本出现而消失）
+
+function startImport() {
+  importMsg.value = null
+  error.value = ''
+  importOpen.value = true
+}
+
+function cancelImport() {
+  importOpen.value = false
+  importText.value = ''
+  importMsg.value = null
+}
+
+async function submitImport() {
+  importBusy.value = true
+  importMsg.value = null
+  try {
+    const r = await api.importScript(props.runId, importText.value)
+    // 成功提示放顶部：导入后面板就切到剧本页了，卡片里的消息会跟着卡片一起消失。
+    // 字段只用后端真回的那些（version / invalidated / notes / hint），不编"几个角色几镜"——
+    // 那些数字要等 board 重载才有，写在这里就会和实际对不上。
+    notice.value = `✔ 已导入剧本（v${r.version}）`
+      + `${(r.notes || []).length ? ` · 自动整理 ${r.notes.length} 处` : ''}`
+      + ` · ${r.hint || '点「开始生成」跑后续步骤'}`
+    importOpen.value = false
+    importText.value = ''
+    emit('changed')
+  } catch (e) {
+    // 422 的 detail 是问题数组（带行号），api.js 已按换行拼好。
+    // 失败时后端不会给 notes/warnings（还没落盘就谈什么整理说明），所以这里只放文本。
+    importMsg.value = { ok: false, text: `导入被拒：${e.message}` }
+  } finally {
+    importBusy.value = false
+  }
+}
+
 const regenOpen = ref(false)
 const regenPrompt = ref('')
 const regenMode = ref('revise')
@@ -328,7 +371,10 @@ async function saveDescription(e, text) {
       notice.value = e.kind === 'script'
         ? `✔ 片名已保存（剧本 v${r.version}）—— 片名不参与生成，不作废任何产物`
         : `✔ 已保存${what}（剧本 v${r.version}），作废 ${r.invalidated} 个产物；`
-          + '点「开始生成」即按新描述重画（不删图也会重画）'
+          // 「开始生成」只补缺口，不会覆盖已经在盘上的这张脸（人工上传的更不会）——
+          // 想按新描述重画就点这张卡自己的按钮，那句话以前写成「开始生成也会重画」，是错的。
+          + `点这张卡上的「${(chars.value.find((c) => c.id === e.id) || {}).portrait
+              ? '▶ 重画（参考现有图）' : '▶ 生成'}」才会按新描述重画`
     }
     emit('changed')
   } catch (err) {
@@ -346,17 +392,26 @@ function setTransition(sh, value) {
   saveDescription({ kind: 'shot', id: sh.shot_id, field: 'transition_out' }, value)
 }
 
-// ── 单张资产：生成（缺了才画）与恢复（回到最原始那一版）────────────
-// 「已有 X」和「无原始版本」都是**正常状态**，不是错误：2 秒提示后自己消失，
-// 留在页面上的红字会让人以为坏了什么。
+// ── 单张资产：没图就画一张（text2image）；已有图就以它为参考重画（image2image）──
+// 角色与场景现在走同一条语义。场景这条**翻转过一次**：旧决定是"故意只提示不重画"，
+// 理由是"背景重画要的就是换构图，拿旧背景当参考等于把构图钉死"。它漏了一件事 ——
+// 场景图不是独立产物，它是场景片段 reference_image 里的**布景依据**，提示词里写着
+// "空间结构、陈设与光线以背景参考图为准"：每次凭空重画就是每次换一间屋子，一场戏
+// 被拆成多段时各段布景必然对不上，而下游没有任何一处能补救。构图/光线/时段仍在条件语料里
+// 明确划给"按描述重画"，真要换一间屋子就先删这张图（删除后再点 = 凭空画新的）。
+// 「无原始版本」这类是**正常状态**不是错误：2 秒提示后自己消失，留在页面上的红字会让人以为坏了什么。
 async function genAsset(kind, id, label, has) {
-  if (has) { flashWarn(`已有${label}`); return }
   busy.value = `gen:${id}`
   error.value = ''
   try {
     const fn = kind === 'char' ? api.genChar : api.genScene
     await fn(props.runId, id)
-    notice.value = `✔ 已开始生成${label}（${id}）：完成后这里会自动出现，点 ⟳ 刷新`
+    notice.value = has
+      ? (kind === 'char'
+          ? `✔ 已开始以现有定妆照为参考重画 ${id}（脸保持一致，服装/构图按描述重来）：`
+          : `✔ 已开始以现有场景图为参考重画 ${id}（同一间屋子，光线/时段/构图按描述重来）：`)
+        + '完成后这里会自动更新，点 ⟳ 刷新；原图已留底，「↩ 恢复」随时退回'
+      : `✔ 已开始生成${label}（${id}）：完成后这里会自动出现，点 ⟳ 刷新`
     emit('changed')
   } catch (e) {
     if (/已有/.test(e.message)) flashWarn(e.message)
@@ -401,7 +456,11 @@ async function savePrompt(sc) {
   error.value = ''
   try {
     await api.putScenePrompt(props.runId, sc.id, text)
-    notice.value = `✔ ${sc.id} 的文生图提示词已保存：点「生成」或删图重跑就按它画`
+    // 「开始生成」只补缺口，绝不覆盖盘上已有的那张（人工上传的更不会）—— 想按新描述
+    // 重画就点这张卡自己的按钮。这句文案以前写成「开始生成也会重画」，是错的。
+    notice.value = `✔ ${sc.id} 的文生图提示词已保存；`
+      + `点这张卡上的「${sc.concept ? '▶ 重画（参考现有图）' : '▶ 生成'}」才会按它画`
+      + (sc.concept ? '（同一间屋子，光线/构图按新描述重来）' : '')
     emit('changed')
   } catch (e) {
     error.value = e.message
@@ -441,11 +500,220 @@ async function pickPortrait(ch, candidateUrl) {
   }
 }
 
+// ── 角色语音：按住说话 ─────────────────────────────────────────
+// 录下的这一段就是**这个角色在成片里的嗓子**：后端切成 ≤4 秒音色样本，按官方 wan3.0 的
+// 「音色参考音频N」（指南原文「音色克隆：追加 音色参考 音频N，只需写一次即对该角色的
+// 全部台词生效」）发过去。没录的角色**不给样本** → 模型自动生成他的语音。
+// 于是"部分角色指定嗓子、部分角色交给模型"这件事在盘上、提示词里、成片里是同一个判据。
+const VOICE_MAX_SEC = 15   // 与后端 USER_VOICE_MAX_SEC 一致：官方给**全部**说话人的总预算才 15s
+const rec = ref(null)      // { cid, sec } | null —— 同一时刻只允许录一个角色
+const voiceBusy = ref('')  // 正在上传的角色 id
+let recStream = null
+let recRecorder = null
+let recTimer = 0
+let recChunks = []
+let recMime = ''
+let recDropped = false
+
+function voiceSupport() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)
+}
+
+// Chrome/Firefox 认 webm/opus，Safari 认 mp4；挑一个真支持的报给 MediaRecorder，
+// 全都不认时让它用自己的默认（后端 ffmpeg 按内容探测格式，不看后缀）。
+function pickMime() {
+  if (!window.MediaRecorder?.isTypeSupported) return ''
+  const c = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+  return c.find((t) => MediaRecorder.isTypeSupported(t)) || ''
+}
+
+async function startTalk(ch) {
+  if (rec.value || voiceBusy.value) return          // 已在录/正在传：不重复开
+  if (!voiceSupport()) {
+    error.value = '这个浏览器不支持网页录音（缺 getUserMedia 或 MediaRecorder）。'
+      + '请用 Chrome / Edge / Firefox 打开面板，或用旁边的「⬆ 语音文件」选一段现成的录音。'
+    return
+  }
+  if (typeof window.isSecureContext === 'boolean' && !window.isSecureContext) {
+    // 麦克风属于强能力：非 https 且非 localhost 时浏览器直接拒绝，且错误名很含糊
+    error.value = '录音需要安全上下文：请用 http://127.0.0.1:8000 或 https 地址打开面板'
+    return
+  }
+  if (ch.voice && !window.confirm(
+    `覆盖「${ch.name || ch.id}」已有的角色语音？\n\n`
+    + '新语音只影响之后生成的片段；已有片段不会自动重做，需点「重出」。',
+  )) return
+  error.value = ''; notice.value = ''
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  } catch (e) {
+    error.value = e && e.name === 'NotAllowedError'
+      ? '麦克风权限被拒绝：请在浏览器地址栏把「麦克风」改成允许，再按住说话'
+      : `打不开麦克风：${(e && (e.message || e.name)) || e}`
+    return
+  }
+  recChunks = []; recDropped = false; recMime = pickMime()
+  try {
+    recRecorder = new MediaRecorder(recStream, recMime ? { mimeType: recMime } : {})
+  } catch (e) {
+    error.value = `这个浏览器建不了录音器：${e.message || e.name}`
+    releaseStream()
+    return
+  }
+  recMime = recRecorder.mimeType || recMime || 'audio/webm'
+  recRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) recChunks.push(ev.data) }
+  recRecorder.onstop = finishTalk.bind(null, ch.id)
+  rec.value = { cid: ch.id, sec: 0 }
+  try {
+    recRecorder.start()
+  } catch (e) {
+    error.value = `开始录音失败：${e.message || e.name}`
+    rec.value = null; recRecorder = null; releaseStream()
+    return
+  }
+  // 松手常常发生在按钮之外（手指滑开了、鼠标移到别处），所以监听挂在 window 上：
+  // 只绑 @pointerup 的话会卡在"录制中"，指示灯一直闪，用户只能刷新页面。
+  window.addEventListener('pointerup', stopTalk)
+  window.addEventListener('pointercancel', cancelTalk)
+  const t0 = Date.now()
+  recTimer = setInterval(() => {
+    if (!rec.value) return stopTalk()
+    const sec = (Date.now() - t0) / 1000
+    rec.value = { cid: rec.value.cid, sec }
+    if (sec >= VOICE_MAX_SEC) {           // 官方预算上限：到点自动收尾，不让人无声地超
+      flashWarn(`已录到 ${VOICE_MAX_SEC}s 上限，自动结束`)
+      stopTalk()
+    }
+  }, 100)
+}
+
+function releaseStream() {
+  try { recStream?.getTracks().forEach((t) => t.stop()) } catch { /* 已经停了 */ }
+  recStream = null
+}
+
+function detachWindow() {
+  window.removeEventListener('pointerup', stopTalk)
+  window.removeEventListener('pointercancel', cancelTalk)
+  clearInterval(recTimer); recTimer = 0
+}
+
+function stopTalk() {
+  detachWindow()
+  if (!recRecorder) return
+  try { recRecorder.stop() } catch { /* 已停：onstop 不会再跑，下面自己收尾 */ }
+  recRecorder = null
+  if (!rec.value) { releaseStream(); return }
+  rec.value = null
+}
+
+// 松手以外的那条路：Esc / 手指滑出按钮 = **丢弃**这一段，不覆盖已有语音
+function cancelTalk() {
+  if (!recRecorder && !rec.value) return     // 本来就没在录：别给一个没来由的"已取消"
+  detachWindow()
+  recDropped = true
+  if (recRecorder) { try { recRecorder.stop() } catch { /* ignore */ } }
+  recRecorder = null
+  rec.value = null
+  releaseStream()
+  recChunks = []
+  flashWarn('已取消本次录音（原有语音没被覆盖）')
+}
+
+async function finishTalk(cid) {
+  releaseStream()
+  const blob = new Blob(recChunks, { type: recMime || 'audio/webm' })
+  recChunks = []
+  if (recDropped) return
+  if (!blob.size) {
+    error.value = '没录到任何内容：请按住按钮，一边说话一边保持按住，说完再松手'
+    return
+  }
+  await sendVoice(cid, blob)
+}
+
+// 录音与"上传音频文件"共用这一段：裸二进制 PUT，后端负责转码、截预算与血缘作废。
+// 录音体检告警（录爆表/几乎没在说话）：根因在"怎么录"，后台修不掉，只能还给用户。
+// 带 cid：角色卡是一张张循环渲染的，不带就会给所有人挂上同一条警告。
+const voiceWarn = ref(null)   // { cid, text } | null
+
+async function sendVoice(cid, blob) {
+  voiceBusy.value = cid
+  voiceWarn.value = null
+  error.value = ''; notice.value = ''
+  try {
+    const r = await api.putCharVoice(props.runId, cid, blob)
+    notice.value = `✔ 已收到角色语音（${Number(r.sec || 0).toFixed(1)}s）：`
+      + '该角色之后说台词就用这副嗓子（提示词里的 音色参考音频N）'
+      + (r.trimmed ? `；超过 ${VOICE_MAX_SEC}s 的部分已截掉` : '')
+      // 权威措辞在后端 `_redo_hint`（四个端点共用一份）；这里只短说一句"片段不会自动重买"，
+      // 因为「开始生成」只补缺口之后，"点它才会重做"对场景片段是假承诺。
+      + ((r.invalidated || []).length
+        ? `；作废 ${r.invalidated.length} 个产物，场景片段要在那段卡片点「↻ 重出」`
+        : '')
+    // 体检结论放本地告警条而不是顶部提示里：顶部提示会随下一次刷新消失，
+    // 而"这段录爆了/没怎么说话"是他**这一条**语音长期带着的问题，重录前应该一直看得见。
+    const hint = String(r.hint || '')
+    const warn = hint.includes('⚠') ? hint.slice(hint.indexOf('⚠')) : ''
+    if (warn) {
+      voiceWarn.value = { cid, text: warn.replace(/^⚠\s*/, '') }
+    }
+    emit('changed')
+  } catch (e) {
+    error.value = `语音保存失败：${e.message}`
+  } finally {
+    voiceBusy.value = ''
+  }
+}
+
+// 没有麦克风/别处录好的文件：同一条端点，同一份转码与预算规则。
+// 留着它还有一个实际用途 —— 用户的手机录了一段更好的，桌面没麦克风。
+async function onVoiceFile(ch, ev) {
+  const file = ev.target.files?.[0]
+  ev.target.value = ''            // 先清掉：同一个人连着选同一个文件也要能再触发 change
+  if (!file) return
+  if (file.size > 20 * 1024 * 1024) {
+    error.value = `这个文件 ${Math.round(file.size / 1048576)}MB，超过 20MB：先截短或压缩`
+    return
+  }
+  if (ch.voice && !window.confirm(
+    `用「${file.name}」覆盖「${ch.name || ch.id}」已有的角色语音？\n\n`
+    + '新语音只影响之后生成的片段；已有片段不会自动重做，需点「重出」。',
+  )) return
+  await sendVoice(ch.id, file)
+}
+
+async function delVoice(ch) {
+  // 「开始生成」已固定只补缺口，被标记的片段**不会**自己重做 —— 旧文案写着"标记待重做"
+  // 会让人以为再点一次按钮就换嗓子了，那是假承诺（要换得去场景视频页点那一段的「重出」）。
+  if (!window.confirm(
+    `删除「${ch.name || ch.id}」的角色语音？\n\n`
+    + '删除后他的语音由模型自配；已有片段不会自动重做，需点「重出」。',
+  )) return
+  voiceBusy.value = ch.id
+  error.value = ''; notice.value = ''
+  try {
+    const r = await api.delCharVoice(props.runId, ch.id)
+    notice.value = `✔ 已删除该角色语音（${(r.removed || []).length} 个文件）`
+      + ((r.invalidated || []).length ? `，作废 ${r.invalidated.length} 个下游产物` : '')
+    emit('changed')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    voiceBusy.value = ''
+  }
+}
+
+// 离开页面/换 run 时把麦克风放掉：不放的代价是浏览器标签页顶上的红点一直亮着，
+// 用户会以为录音还在进行（而且设备被占着，别的页面就打不开麦克风）。
+onBeforeUnmount(() => { detachWindow(); if (recRecorder) { try { recRecorder.stop() } catch { /* ignore */ } } releaseStream() })
+
 watch(() => props.runId, () => {
   tab.value = 'script'; notice.value = ''; error.value = ''
   // 换 run 时剧本稿/JSON 编辑器不能带着上一个 run 的内容留在打开状态
   draftEditing.value = false; draftStale.value = false
   draftVersion.value = props.board?.script_version ?? null
+  cancelTalk(); rec.value = null; voiceBusy.value = ''
 })
 
 // 提示条在页面最上方，而操作按钮（剧本三动作/上传/删除）大多在下方 ——
@@ -470,7 +738,34 @@ watch(() => props.board?.script_version, (v, old) => {
 
     <div v-if="!b.available" class="card">
       <h2>剧本尚未生成</h2>
-      <p class="muted">点上方「▶ 开始生成 · <b>生成剧本</b>」出一份剧本。</p>
+      <p class="muted">
+        点「▶ 开始生成」让模型写（花钱），或粘贴现成剧本
+      </p>
+
+      <div class="toolbar" style="margin-top: 10px">
+        <button v-if="!importOpen" class="btn primary sm" @click="startImport">📥 导入剧本</button>
+      </div>
+
+      <template v-if="importOpen">
+        <textarea
+          v-model="importText" class="script-editor" rows="20" spellcheck="false" autofocus
+          placeholder="把剧本全文粘在这里。任意排版都能读：场/镜号、画面、台词、在场、转场…&#10;台词写成「角色：内容」，说话人用中文名也会自动对上角色 id。"
+        ></textarea>
+        <p class="muted small"
+           title="与「💾 保存剧本稿」同一份后端实现：先本地整理成标准格式（用词一个字不改，改了什么会列出来），实在读不出才调一次模型只改排版，并逐字校验台词；校验不过就拒绝导入并列出行号">
+          只整理格式，不改用词
+        </p>
+        <div class="toolbar">
+          <button class="btn primary sm" :disabled="!importText.trim() || importBusy" @click="submitImport">
+            {{ importBusy ? '解析中…' : '导入' }}
+          </button>
+          <button class="btn sm" :disabled="importBusy" @click="cancelImport">取消</button>
+        </div>
+      </template>
+
+      <!-- 静态 class 与 :class 会合并成 "alert err warn"，样式就打架了：颜色全交给 :class -->
+      <div v-if="importMsg" class="alert" :class="importMsg.ok ? 'ok' : 'err'"
+           style="white-space: pre-line">{{ importMsg.text }}</div>
     </div>
 
     <template v-else>
@@ -705,11 +1000,64 @@ watch(() => props.board?.script_version, (v, old) => {
               外貌卡：{{ Object.entries(ch.look).filter(([k, v]) => v && (Array.isArray(v) ? v.length : true)).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`).join(' · ') }}
             </p>
             <p class="muted small">音色 {{ ch.voice_id || '—' }}</p>
+            <!-- 角色语音（按住说话）：这一段就是这个角色在成片里的嗓子。
+                 没录的角色不给音色样本 → 由模型自动生成他的语音（官方：写不到的板块自由发挥）。 -->
+            <div class="voice">
+              <button
+                class="mic" :class="{ rec: rec && rec.cid === ch.id }"
+                :disabled="(!!rec && rec.cid !== ch.id) || voiceBusy === ch.id"
+                :title="ch.voice
+                  ? '按住不放，对着麦克风说几句（1 秒以上、15 秒以内）；松手即覆盖现在这段语音。\n'
+                    + '录的这段只用来定「这副嗓子长什么样」，成片里说的内容仍是剧本台词。'
+                  : '按住不放，对着麦克风说几句（1 秒以上、15 秒以内）；松手即成为该角色的语音。\n'
+                    + '只定音色，不定内容：成片里他说的还是剧本里的台词。'"
+                @pointerdown.prevent="startTalk(ch)"
+                @contextmenu.prevent
+                @keydown.space.prevent="startTalk(ch)"
+                @keyup.space="stopTalk"
+                @keydown.esc="cancelTalk"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3z" />
+                  <path d="M19 10v1a7 7 0 0 1-14 0v-1" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                  <line x1="8" y1="22" x2="16" y2="22" />
+                </svg>
+                <span>{{ rec && rec.cid === ch.id
+                  ? `松开结束 ${rec.sec.toFixed(1)}s`
+                  : (voiceBusy === ch.id ? '保存中…' : '按住说话') }}</span>
+              </button>
+              <!-- 没麦克风 / 在别处录好了：同一条端点、同一份转码与预算规则 -->
+              <label class="upl" title="用现成的音频文件当这个角色语音（wav/mp3/m4a/ogg/webm…）">
+                <input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.ogg,.opus,.webm" hidden
+                       :disabled="voiceBusy === ch.id"
+                       @change="onVoiceFile(ch, $event)" />
+                ⬆ 语音文件
+              </label>
+              <template v-if="ch.voice">
+                <audio class="voice-play" controls preload="metadata" :src="ch.voice.url"></audio>
+                <span class="badge ok small">
+                  {{ ch.voice.sec != null ? `已录 ${Number(ch.voice.sec).toFixed(1)}s` : '已录制' }}
+                </span>
+                <button class="upl del" :disabled="voiceBusy === ch.id"
+                        @click="delVoice(ch)">🗑 删除语音</button>
+              </template>
+              <!-- 录音体检结论（录爆表 / 几乎没在说话）。后台已经自动限幅、自动挑语音最密的
+                   一段、自动按官方预算分配长度，但这两条的根因在"怎么录"，只有重录能修 ——
+                   不说清楚，用户就只会怀疑模型，或者反复去改台词。 -->
+              <p v-if="voiceWarn && voiceWarn.cid === ch.id" class="voiceWarn">
+                ⚠ {{ voiceWarn.text }}
+              </p>
+            </div>
             <div class="toolbar genRow">
               <button class="btn sm primary" :disabled="busy === `gen:${ch.id}`"
-                      title="按外貌描述生成这一张；已有则提示，不重复花钱"
+                      :title="ch.portrait
+                        ? '以现有定妆照为参考重画这一张：脸/发型保持一致，服装与构图按上面的描述重来。'
+                          + '花一张图的钱（≈¥0.2），原图会留底，可用「↩ 恢复」退回。'
+                        : '按外貌描述生成这一张（还没有图，纯文字生图）。花一张图的钱。'"
                       @click="genAsset('char', ch.id, '角色图', !!ch.portrait)">
-                {{ busy === `gen:${ch.id}` ? '排队中…' : '▶ 生成' }}
+                {{ busy === `gen:${ch.id}` ? '排队中…' : (ch.portrait ? '▶ 重画（参考现有图）' : '▶ 生成') }}
               </button>
             </div>
             <div v-if="ch.candidates?.length" class="cands">
@@ -789,9 +1137,13 @@ watch(() => props.board?.script_version, (v, old) => {
             </div>
             <div class="toolbar genRow">
               <button class="btn sm primary" :disabled="busy === `gen:${sc.id}`"
-                      title="按上面的提示词生成这一张；已有则提示，不重复花钱"
+                      :title="sc.concept
+                        ? '以现有场景图为参考重画这一张：同一间屋子的结构、陈设与透视保持一致，'
+                          + '光线/时段/构图按上面的描述重来。花一张图的钱（≈¥0.2），原图会留底，'
+                          + '可用「↩ 恢复」退回。想彻底换一间屋子：先删除这张图，再点生成。'
+                        : '按提示词生成这一张（还没有图，纯文字生图）。花一张图的钱。'"
                       @click="genAsset('scene', sc.id, '场景图', !!sc.concept)">
-                {{ busy === `gen:${sc.id}` ? '排队中…' : '▶ 生成' }}
+                {{ busy === `gen:${sc.id}` ? '排队中…' : (sc.concept ? '▶ 重画（参考现有图）' : '▶ 生成') }}
               </button>
             </div>
           </div>

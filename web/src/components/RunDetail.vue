@@ -134,9 +134,7 @@ async function saveModels() {
   modelMsg.value = ''
   error.value = ''
   try {
-    const r = await api.patchRunModels(props.runId, {
-      model_overrides: modelPick.value,
-    })
+    const r = await api.patchRunModels(props.runId, { model_overrides: modelPick.value })
     const written = (r.env_written || []).join('、')
     const parts = [`✔ 已保存${written ? `（并写回 .env：${written}）` : ''}`]
     parts.push('只对之后的步骤生效；已生成的产物要重出，请在看板里删掉它再点「开始生成」。')
@@ -287,10 +285,9 @@ onUnmounted(() => clearInterval(timer))
         <!-- 模型溯源：这条 run 点名用过哪些模型、有没有同时写回 .env。
              写回改变的是**机器上的全局默认**，不留痕就没法回答"这台机器怎么突然换模型了"。 -->
         <p v-if="modelProvenance" class="muted">{{ modelProvenance }}</p>
-        <div v-if="detail.meta.model_env_error" class="alert err">
-          ⚠ 本次点名的模型未能写回 <code>.env</code>（{{ detail.meta.model_env_error }}）：
-          这条任务仍按所选模型执行，但**之后新建的任务会读回旧值** —— 请手动改
-          <code>.env</code> 的 FV3_TEXT_MODEL / FV3_T2I_MODEL / FV3_I2V_MODEL。
+        <div v-if="detail.meta.model_env_error" class="alert err"
+             :title="'原因：' + detail.meta.model_env_error + '。请手动改 .env 的 FV3_TEXT_MODEL / FV3_T2I_MODEL / FV3_I2V_MODEL'">
+          ⚠ .env 没写回，新任务会用旧模型
         </div>
       </div>
 
@@ -330,14 +327,12 @@ onUnmounted(() => clearInterval(timer))
       <!-- 改写没落地必须**在剧本页就能看见**：它只记在降级台账里，而台账原本只显示在
            「成片」页签 —— 用户在剧本页点完「按 prompt 重新生成」，看不到任何异常，
            会以为改好了并接着点「开始生成」，然后花钱出一条不含那句台词的成片。 -->
-      <div v-if="reviseFailure" class="alert err">
-        <b>⚠ 上次「按 prompt 重新生成」没有落地，剧本未改动</b>（没花任何重画的钱）：<br />
-        {{ reviseFailure.why }}<br />
-        <span class="muted">
-          怎么办：把要加的台词用引号括起来、并点名到<b>角色 id 与镜头号</b>（剧本稿里都能看到），
-          例如「给 char_queen 加一句台词：“圣僧何不留下”，放在 shot_2_2」；
-          或者直接用「✎ 编辑剧本稿」手写那一行 —— 走本地解析，必然生效。
-        </span>
+      <!-- 「没落地」必须一眼看见（它会让人接着花钱出旧剧本），但正文只留结论与下一步动作：
+           为什么没落地、以及「✎ 编辑剧本稿」这条兜底路，都在悬停与降级台账里。 -->
+      <div v-if="reviseFailure" class="alert err"
+           :title="reviseFailure.why + ' ｜ 也可用「✎ 编辑剧本稿」手写那一行，走本地解析必然生效'">
+        <b>上次改写没生效，剧本未变</b>
+        <span class="muted">台词加引号并点名角色与镜头号再试</span>
       </div>
       <!-- 失败只在这里说一次：步骤条下面原来还挂了一条同样的文案，两处重复
            只会让人以为发生了两件不同的事（用户反馈）。 -->
@@ -365,9 +360,8 @@ onUnmounted(() => clearInterval(timer))
             <h3>⏸ 当前费用已超上限，是否继续生成？</h3>
             <p class="muted">
               已花 <b>¥{{ Number(gate.spent_cny || 0).toFixed(2) }}</b> ／
-              上限 <b>¥{{ Number(gate.limit_cny || 0).toFixed(2) }}</b>。
-              停下来不会丢任何东西：已经出来的图与片段都在盘上，确认之后从停下那一处接着跑，
-              已完成的部分不重复花钱。
+              上限 <b>¥{{ Number(gate.limit_cny || 0).toFixed(2) }}</b> ·
+              产物都在盘上，接着跑不重复花钱
             </p>
             <label>
               继续用到新上限 ¥
@@ -389,7 +383,7 @@ onUnmounted(() => clearInterval(timer))
               </button>
               <button class="btn" @click="gateOpen = false">暂不继续</button>
             </div>
-            <p class="muted">「暂不继续」只是关掉这个窗口：上限没抬，「开始生成」仍然会被拦住。</p>
+            <p class="muted">「暂不继续」只关窗口，上限没抬</p>
           </div>
         </div>
       </Teleport>

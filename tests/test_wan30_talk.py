@@ -12,7 +12,9 @@
 - **没有 `negative_prompt` 参数** → 全局负向词必须折进提示词的「负向清单」，
   当参数发会被服务端静默丢弃（防字幕/防水印/防卡通全部失效）。
 - 一致性两条线：人物靠**首帧 + 外貌逐字锚**（`seed` 官方明说不可靠）；
-  语音靠 `voice_source` 决定成片用不用我们的 TTS 母带。
+  语音靠用户录的角色语音走 `reference_audio`（`core/voiceref.py`）。成片音轨恒为
+  模型自己那条 —— `voice_source` 这个旋钮已于 2026-11-25 删除（换母带声画错位 0～2.2s，
+  每镜偏移不同、修不齐；测量表留在 core/talkmode.py）。
 """
 
 from __future__ import annotations
@@ -23,9 +25,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from fastvideo.core.config import AppConfig, ProviderRouting
-from fastvideo.core.prompts import NO_ONSCREEN_TEXT
-from fastvideo.core.schema import (
+from fastvideo4.core.config import AppConfig, ProviderRouting
+from fastvideo4.core.prompts import NO_ONSCREEN_TEXT
+from fastvideo4.core.schema import (
     BaseInfo,
     Character,
     DialogueLine,
@@ -34,17 +36,16 @@ from fastvideo.core.schema import (
     Shot,
     ShotType,
 )
-from fastvideo.core.talkmode import (
+from fastvideo4.core.talkmode import (
     channel,
     needs_clip_for_dialogue,
     provider_name,
-    tier_conflict,
 )
-from fastvideo.modules.m4_shots import shots_need_i2v
-from fastvideo.modules.m6_talk import _scripted_duration, _scripted_prompt, make_talk_clips
-from fastvideo.providers.base import Capability, CapabilityMismatchError, ProviderError
-from fastvideo.providers.dashscope import DashScopeWan27Base, DashScopeWan30TalkProvider
-from fastvideo.providers.fake import (
+from fastvideo4.modules.m4_shots import shots_need_i2v
+from fastvideo4.modules.m6_talk import _scripted_duration, _scripted_prompt, make_talk_clips
+from fastvideo4.providers.base import Capability, CapabilityMismatchError, ProviderError
+from fastvideo4.providers.dashscope import DashScopeWan27Base, DashScopeWan30TalkProvider
+from fastvideo4.providers.fake import (
     FakeI2VProvider,
     FakeT2IProvider,
     FakeTalkProvider,
@@ -216,7 +217,7 @@ def test_scripted_prompt_lines_verbatim_and_look_anchor():
 
 
 def test_speech_verb_is_deterministic_and_from_emotion():
-    from fastvideo.modules.m6_talk import _speech_verb
+    from fastvideo4.modules.m6_talk import _speech_verb
 
     assert _speech_verb("angry") == "怒道"
     assert _speech_verb("neutral") == "说"
@@ -249,18 +250,18 @@ def test_scripted_talk_mode_selects_its_own_channel_and_needs_no_clip(cfg):
     assert channel("scripted_talk").label == "wan3.0-video"
     assert provider_name(cfg, "scripted_talk") == "dashscope_wan30_talk"
     assert needs_clip_for_dialogue("scripted_talk") is False, "C 链不出运动片段（台词在提示词里）"
-    assert needs_clip_for_dialogue("v2v_overlay") is True
+    assert needs_clip_for_dialogue("audio_overlay") is True, "不做口型时对白镜头靠运动片段当画面"
+    # A/B 链（2026-11-04 删除）的历史模式串**不再有自己的语义**：`channel()` 把它们
+    # 规范成 C 链。旧 run_meta 因此照常出片、也不会莫名要多花一份运动片段的钱。
     assert needs_clip_for_dialogue("s2v_direct") is False
-    assert needs_clip_for_dialogue("audio_overlay") is True
-    assert tier_conflict("v2v_overlay", "480P"), "480P 片段喂不进 videoretalk，要提前说"
-    # 默认口径下面板不该挂任何泛泛的风险提示（2026-10-18 用户要求去掉"音色由模型定，
-    # 同一角色跨镜头可能不同"那句）：跨场景锁声正是 `core/voiceref.py` 把说话人音色样本
-    # 发进 `reference_audio` 的目的，天天复读"可能会飘"等于对着已生效的机制报警。
-    # 剩下的冲突只有两条，且都是具体的：人工把音轨换成 master、历史 run 的 B 链喂不进 480P。
-    assert tier_conflict("scripted_talk", "1080P") == ""
-    assert tier_conflict("scripted_talk", "480P") == ""
-    assert "0～2.2" in tier_conflict("scripted_talk", "720P", "master")
-    assert tier_conflict("s2v_direct", "1080P") == ""
+    assert needs_clip_for_dialogue("v2v_overlay") is False
+    # `tier_conflict()` 已于 2026-11-25 整体删除：它最后只剩"人工把音轨换成 master 会声画
+    # 错位"那一条告警，而音轨已恒为模型原声 → 函数恒返回空串、面板那条红幅永不出现。
+    # 此前它也删过两句同类文案（"480P 不锁脸"、"音色由模型定，跨镜头可能换嗓子"）——
+    # 教训是"判据改了、文案没跟着改"，所以这里钉住"别把空壳加回来"。
+    from fastvideo4.core import talkmode
+
+    assert not hasattr(talkmode, "tier_conflict")
 
 
 def test_scripted_talk_dialogue_shots_skip_i2v():
@@ -269,8 +270,8 @@ def test_scripted_talk_dialogue_shots_skip_i2v():
     need = {s.shot_id for s in shots_need_i2v(script, "scripted_talk")}
     assert dialogue_ids, "用例前提：fake 剧本要有对白镜头"
     assert not (dialogue_ids & need), "C 链给对白镜头出 i2v 就是白烧钱（通道不吃片段）"
-    need_v2v = {s.shot_id for s in shots_need_i2v(script, "v2v_overlay")}
-    assert dialogue_ids <= need_v2v, "B 链必须为对白镜头出片段，否则通道拿不到输入"
+    need_audio = {s.shot_id for s in shots_need_i2v(script, "audio_overlay")}
+    assert dialogue_ids <= need_audio, "audio_overlay 必须为对白镜头出片段，否则没有画面可叠音"
 
 
 # ───────────────────────── m6 端到端：音轨来源与多人同屏 ─────────────────────────
@@ -303,9 +304,9 @@ class _Wan30Like(FakeTalkProvider):
 
 
 async def _prep(cfg, storage, ledger, script):
-    from fastvideo.modules.m2_assets import build_assets
-    from fastvideo.modules.m3_storyboard import build_storyboard
-    from fastvideo.modules.m5_audio import synthesize_dialogues
+    from fastvideo4.modules.m2_assets import build_assets
+    from fastvideo4.modules.m3_storyboard import build_storyboard
+    from fastvideo4.modules.m5_audio import synthesize_dialogues
 
     assets = await build_assets(cfg, FakeT2IProvider(), script, storage, ledger)
     frames = await build_storyboard(cfg, FakeT2IProvider(), script, assets, storage, ledger)
@@ -329,28 +330,22 @@ async def _run_talk(cfg, storage, ledger, jobs, script, talk=None):
     return talk, talks, fallbacks
 
 
-async def test_scripted_talk_master_swaps_to_our_tts_master(cfg, storage, ledger, jobs):
-    """voice_source=master（默认）：落 driver.wav → m7 把成片音轨换回我们的配音，语音才一致。"""
-    cfg.voice_source = "master"
+async def test_scripted_talk_keeps_model_audio_and_writes_no_driver(cfg, storage, ledger, jobs):
+    """C 链的口型产物：台词进提示词、音轨用模型自己那条、**不落任何 driver.wav**。
+
+    原来这里有两个用例分测 `voice_source=master` / `model`。那条换轨链 2026-11-25 删除
+    （母带领先口型 0～2.2 秒且每镜偏移不同，run_20261011_231024 逐镜实测；固定延迟修不齐，
+    能修齐的 B 链 videoretalk 已于 2026-11-04 移除），所以只剩一种口径要钉住。
+    """
     talk, talks, fallbacks = await _run_talk(cfg, storage, ledger, jobs, _duo_script())
     assert set(talks) == {"s1_01"} and fallbacks == {}
     assert Path(talks["s1_01"]).exists()
-    assert storage.path("audio", "shot_s1_01_driver.wav").exists(), "master 必须落母带混音给 m7"
     assert talk.seen and "你听我说完" in talk.seen[0]["prompt"], "台词要进提示词"
-    assert _events(storage, "talk_audio_source_master"), (
-        "音轨来源要落事件，事后只看盘就知道用了谁的声音"
-    )
-
-
-async def test_scripted_talk_model_keeps_model_audio_and_writes_no_driver(
-    cfg, storage, ledger, jobs
-):
-    """voice_source=model：什么都不写，m7 的 `if driver.exists()` 自然保留模型原声。"""
-    cfg.voice_source = "model"
-    _talk, talks, _fb = await _run_talk(cfg, storage, ledger, jobs, _duo_script())
-    assert talks
     assert not storage.path("audio", "shot_s1_01_driver.wav").exists()
-    assert _events(storage, "talk_audio_source_model")
+    assert not list(storage.dir("audio").glob("shot_*_driver.wav")), "换轨链已删，不该再产驱动音频"
+    # 连"音轨来源"这个事件都不该再有：没有分支就没有要交代的选择
+    assert not _events(storage, "talk_audio_source_model")
+    assert not _events(storage, "talk_audio_source_master")
 
 
 async def test_scripted_talk_sends_first_and_last_frame(cfg, storage, ledger, jobs):
@@ -360,7 +355,6 @@ async def test_scripted_talk_sends_first_and_last_frame(cfg, storage, ledger, jo
     m3 的工作集用的是 `shots_need_i2v`（C 链把对白镜头排除在外），于是尾帧根本没生成，
     m6 只能拿首帧去调 wan3.0-video —— 界面上看就是"改了没生效"。
     """
-    cfg.voice_source = "model"
     cfg.scene_clip_mode = "off"  # 本用例测逐镜头 C 链：auto 下对白组的尾帧由场景路径负责
     talk, talks, _fb = await _run_talk(cfg, storage, ledger, jobs, _duo_script())
     assert talks, "C 链要出片"
@@ -374,8 +368,11 @@ async def test_scripted_talk_sends_first_and_last_frame(cfg, storage, ledger, jo
 
 
 async def test_scripted_talk_does_not_waive_two_person_shots(cfg, storage, ledger, jobs):
-    """多人同屏在 C 链里**不再走豁免**：台词逐条点名后模型自己分配嘴型（A/B 链做不到）。"""
-    cfg.two_person_talk = "overlay"  # A/B 链的默认策略，C 链应当绕过它
+    """多人同屏在 C 链里**不走豁免**：台词逐条点名后模型自己分配嘴型（A/B 链做不到）。
+
+    双人策略字段 `two_person_talk` 已于 2026-11-04 随 m6 的双人分支一起删除 —— 这条用例
+    现在守的是"给了真口型就不许记豁免台账"（否则看板会说谎），不再需要声明任何策略。
+    """
     _talk, talks, fallbacks = await _run_talk(cfg, storage, ledger, jobs, _duo_script())
     assert "s1_01" in talks and not fallbacks
     assert not storage.lipsync_waivers(), "给了真口型就不该记豁免台账，否则看板会说谎"
@@ -394,11 +391,11 @@ async def test_scripted_talk_reuses_existing_clip_on_resume(cfg, storage, ledger
 
 # ─────────────────────── 装配与预估：模式就是选择器 ───────────────────────
 def test_factory_assembles_scripted_channel_from_mode(cfg):
-    from fastvideo.providers.factory import _talk_route
+    from fastvideo4.providers.factory import _talk_route
 
     cfg.talk_mode = "scripted_talk"
     cfg.routing = {
-        "talk": ProviderRouting(default="dashscope_wan22_s2v", fallback="fal_infinitalk")
+        "talk": ProviderRouting(default="dashscope_wan22_s2v", fallback="dashscope_videoretalk")
     }
     route = _talk_route(cfg, cfg.routing["talk"])
     assert route.default == "dashscope_wan30_talk", "模式覆盖路由（s2v 不吃「提示词自发声」这套）"
@@ -413,7 +410,7 @@ def test_scripted_channel_price_lookup_is_wired():
     2026-10-12 官网价目页回填进 pyproject.toml 单价表：480P 0.3 / 720P 0.6 / 1080P 1.2，
     prime 是 0.45 / 0.9 / 1.8。限时 7 折**不记**：折扣随时停，按折扣记会让熔断晚跳。
     """
-    from fastvideo.core.cost import price_of_provider, price_of_route
+    from fastvideo4.core.cost import price_of_provider, price_of_route
 
     assert price_of_route("dashscope_wan30_talk", "talk", "1080P") == 1.2
     assert price_of_route("dashscope_wan30_talk", "talk", "720P") == 0.6
@@ -422,26 +419,25 @@ def test_scripted_channel_price_lookup_is_wired():
     assert price_of_provider("dashscope_wan30_talk", "talk") == 1.2
     # prime 贵一档：预估要能把这个差别带出来，否则"换 prime"在成本上看起来是免费的
     assert price_of_route("dashscope_wan30_talk", "talk", "1080P") == 1.2
-    assert price_of_route("dashscope_wan27_audio", "talk", "1080P") == 1.0
+    # 分档缺键时回落能力默认价（talk 默认 ¥0.6/秒）—— 单价表里没这条模型就该被看见，
+    # 而不是让预估悄悄变成 0（旧 A/B/wan27 三条链的单价已随通道删除，2026-11-04）。
+    assert price_of_route("dashscope_wan22_s2v", "talk", "1080P") == 0.6
 
 
-async def test_default_voice_source_is_model_and_makes_no_driver(cfg, storage, ledger, jobs):
-    """默认必须是 `model`：C 链的口型是对着模型自己的发声画的，换母带就必然声画错位。
+async def test_voice_source_is_gone_and_no_driver_is_made(cfg, storage, ledger, jobs):
+    """音轨来源不再是配置项：C 链的口型是对着模型自己的发声画的，换母带必然声画错位。
 
     `run_20261011_231024` 实测：换成我们的 TTS 母带后，语音领先口型 0～2.2 秒，
-    而且每镜偏移量不同（+0.83/+2.17/+1.50/0/0）→ 固定延迟修不齐。测量表在 core/talkmode.py。
+    而且每镜偏移量不同（+0.83/+2.17/+1.50/0/0）→ 固定延迟修不齐。测量表留在
+    `core/talkmode.py`（连同"为什么别把这个旋钮加回来"）。所以这里钉的是**字段不存在**：
+    留着一个恒为 `model`、且没有任何分支读它的字段，就是给下一个人留一个假开关。
     """
-    assert cfg.voice_source == "model", "AppConfig 默认值应由 DEFAULT_VOICE_SOURCE 决定"
+    from fastvideo4.core.config import AppConfig
+
+    assert "voice_source" not in AppConfig.model_fields
+    assert not hasattr(cfg, "voice_source")
     _talk, _talks, _fb = await _run_talk(cfg, storage, ledger, jobs, _duo_script())
     assert not storage.path("audio", "shot_s1_01_driver.wav").exists()
-
-
-def test_master_choice_is_spelled_out_in_the_conflict_warning():
-    from fastvideo.core.talkmode import tier_conflict
-
-    assert "0～2.2" in tier_conflict("scripted_talk", "1080P", "master")
-    # 默认的 model 口径不该出现这条警告（它已经是正确配对了）
-    assert "0～2.2" not in tier_conflict("scripted_talk", "1080P", "model")
 
 
 def test_scripted_prompt_anchors_timbre_deterministically():
@@ -473,13 +469,15 @@ def test_srt_uses_window_proportions_for_model_audio_shots():
     实测形状：镜头 4.04s、我们母带 2.53s → 若照 TTS 时长排，字幕会在镜头后半段提前消失，
     而模型可能还在说话；比例铺满窗口最坏只是某句早/晚半秒，不会整条串位。
     """
-    from fastvideo.core.schema import AudioLine
-    from fastvideo.modules.m7_edit import build_srt
+    from fastvideo4.core.schema import AudioLine
+    from fastvideo4.modules.m7_edit import build_srt
 
     script = _duo_script()
+    # line_id 必须按 m5 的真实口径 `{shot_id}_{句序}` —— 字幕条目现在从剧本取，配音清单
+    # 只按这个 id 提供时长，id 对不上就等于没时长（那已经不是本用例要测的形状了）。
     lines = [
         AudioLine(
-            line_id="l1",
+            line_id="s1_01_0",
             shot_id="s1_01",
             character_id="c1",
             text="你听我说完",
@@ -487,7 +485,7 @@ def test_srt_uses_window_proportions_for_model_audio_shots():
             duration_sec=1.0,
         ),
         AudioLine(
-            line_id="l2",
+            line_id="s1_01_1",
             shot_id="s1_01",
             character_id="c2",
             text="不，你听我说",
@@ -520,27 +518,26 @@ def test_srt_uses_window_proportions_for_model_audio_shots():
     assert ends_model[0] > ends_tts[0] or abs(ends_model[0] - ends_tts[0]) < 0.05
 
 
-async def test_m7_honors_voice_source_over_leftover_driver(cfg, storage, ledger, jobs):
-    """m7 换不换音轨**以 cfg.voice_source 为准**，不是"driver.wav 存不存在"。
+async def test_leftover_driver_wav_cannot_change_the_final_cut(cfg, storage, ledger, jobs):
+    """盘上遗留的 `shot_*_driver.wav` **不许**再改变成片音轨。
 
     实测病灶（run_20261011_231024）：这条 run 先按 master 跑过，盘上留了 5 个 driver.wav；
-    之后把 voice_source 改成 model 再重合成，旧写法仍然 `if driver.exists(): 换母带`，
-    于是配置改了、成片照旧声画错位（语音领先口型 0～2.2 秒）。配置必须是权威。
+    之后改成 model 再重合成，旧写法仍然 `if driver.exists(): 换母带`，于是配置改了、
+    成片照旧声画错位（语音领先口型 0～2.2 秒）。换轨链删除后，这个形状必须仍然成立 ——
+    老 run 目录里的遗留文件是常态，判断依据永远不能是"盘上有没有那个文件"。
     """
-    from fastvideo.modules.m7_edit import compose_final
+    from fastvideo4.modules.m7_edit import compose_final
 
     script = _duo_script()
     _talk, talks, _fb = await _run_talk(cfg, storage, ledger, jobs, script)
-    # 模拟"上一轮 master 语义留下的 driver.wav"
     leftover = storage.path("audio", "shot_s1_01_driver.wav")
     leftover.parent.mkdir(parents=True, exist_ok=True)
     leftover.write_bytes(b"RIFF\x00\x00\x00\x00WAVE")
-    assert leftover.exists()
+    assert leftover.exists(), "用例前提：先造一个遗留 driver.wav"
 
-    cfg.voice_source = "model"
-    await compose_final(cfg, script, {}, talks, [], storage)
+    final = await compose_final(cfg, script, {}, talks, [], storage)
+    assert final.exists()
     statuses = [e.get("status") for e in _events_all(storage)]
-    assert "talk_audio_kept_model" in statuses, "应保留模型原声"
     assert "talk_audio_replaced" not in statuses, "遗留 driver.wav 不该压过配置"
 
 
@@ -557,7 +554,7 @@ def test_action_typed_shot_with_dialogue_skips_i2v_in_scripted_mode():
 
     实测形状：`shot_1_2` 被 LLM 标成 `action` 却带 1 句台词 → m4 按 type 出了 2 条
     `wan2.7-r2v` 候选（**¥10**），m6 按"有无台词"又出了 C 链口型产物，而 m7 优先用口型
-    产物的画面 → 那 ¥10 从头到尾没被用上。A 链（s2v_direct）同样中招，不是 C 链独有。
+    产物的画面 → 那 ¥10 从头到尾没被用上。旧 A 链（s2v_direct）同样中招，不是 C 链独有。
     """
     script = Script(
         base_info=BaseInfo(topic="判据分叉"),
@@ -589,11 +586,11 @@ def test_action_typed_shot_with_dialogue_skips_i2v_in_scripted_mode():
             )
         ],
     )
-    for mode in ("scripted_talk", "s2v_direct"):
+    for mode in ("scripted_talk", "s2v_direct", "v2v_overlay"):
         ids = {s.shot_id for s in shots_need_i2v(script, mode)}
         assert "mis_typed" not in ids, f"{mode}：带台词的镜头不该再花一份运动片段的钱"
         assert ids == {"pure_action", "scenery"}, f"{mode} 下空镜/纯动作恒需运动片段"
-    for mode in ("v2v_overlay", "audio_overlay"):
+    for mode in ("audio_overlay",):
         assert "mis_typed" in {s.shot_id for s in shots_need_i2v(script, mode)}, mode
 
 
@@ -603,7 +600,7 @@ def test_scripted_talk_follows_the_selected_i2v_model_when_same_family():
     不跟随的后果就是 `run_20261011_231024` 的形状：同一个 run 里 `i2v=wan3.0-video-prime`、
     `talk=wan3.0-video` 两种档位混跑，账单对不上用户的选择。
     """
-    from fastvideo.providers.factory import _wan30_talk_model
+    from fastvideo4.providers.factory import _wan30_talk_model
 
     cfg = AppConfig(fake=False, dashscope_api_key="sk-test")
     assert _wan30_talk_model(cfg) == "wan3.0-video", "没选就跟目录默认"
@@ -625,7 +622,7 @@ def test_scripted_talk_follows_the_selected_i2v_model_when_same_family():
 
 
 async def test_scripted_talk_assembled_uses_selected_i2v_model(cfg):
-    from fastvideo.providers.factory import make_provider
+    from fastvideo4.providers.factory import make_provider
 
     cfg.fake = False
     cfg.dashscope_api_key = "sk-test"

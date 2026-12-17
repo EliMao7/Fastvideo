@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import fastvideo.app.api as api_mod
-import fastvideo.core.runtime as runtime
-import fastvideo.utils.ffmpeg as ffmpeg_mod
+import fastvideo4.app.api as api_mod
+import fastvideo4.core.runtime as runtime
+import fastvideo4.utils.ffmpeg as ffmpeg_mod
 
 
 @pytest.fixture
@@ -195,7 +195,7 @@ def test_web_dist_status_flags_unbuilt_frontend(project, monkeypatch):
 
 def test_doctor_rows_come_from_one_source_for_cli_and_api(project, monkeypatch):
     """CLI 与 API 的清单同源（checks()），返回的每一项都是 {item, ok, detail}。"""
-    from fastvideo.core.config import load_config
+    from fastvideo4.core.config import load_config
 
     rows = runtime.checks(load_config(dotenv_path=project / "none.env"))
     items = [r["item"] for r in rows]
@@ -207,12 +207,42 @@ def test_doctor_rows_come_from_one_source_for_cli_and_api(project, monkeypatch):
         "身份一致性权重（可选）",
         "数据库",
         "DASHSCOPE_API_KEY",
+        "百炼端点(base_url)",
     ):
         assert want in items, items
     assert all(set(r) == {"item", "ok", "detail"} for r in rows)
     # 可选 KEY 缺了不算失败，但影响面必须写在 detail 里（不然用户以为环境坏了）
-    ds = next(r for r in rows if r["item"] == "FAL_KEY")
-    assert ds["ok"] is True and "可选" in ds["detail"]
+    # 原来这条举的是 FAL_KEY（口型兜底通道），该通道已于 2026-11-04 移除，换成仍在的备选文本供应商
+    ds = next(r for r in rows if r["item"] == "DEEPSEEK_API_KEY")
+    assert ds["ok"] is True and "备选" in ds["detail"], ds
+
+
+def test_doctor_shows_the_endpoint_from_env(project, monkeypatch):
+    """doctor 要把**当前生效的端点**说出来：换套餐只改 `.env` 一行，改完得有个地方确认。
+
+    只打印端点、绝不打印 KEY（同一份清单会贴到界面上，`env_file_status` 也是这个口径）。
+    """
+    env = project / "endpoint.env"
+    env.write_text(
+        "DASHSCOPE_API_KEY=sk-anything\n"
+        "DASHSCOPE_BASE_URL=https://token-plan.cn-beijing.maas.aliyuncs.com\n",
+        encoding="utf-8",
+    )
+    for k in (
+        "DASHSCOPE_BASE_URL",
+        "DASHSCOPE_TASK_BASE_URL",
+        "DASHSCOPE_COMPAT_BASE_URL",
+        "FV3_S2V_BASE_URL",
+        "DASHSCOPE_TEXT_BASE_URL",
+    ):
+        monkeypatch.delenv(k, raising=False)
+    from fastvideo4.core.config import load_config
+
+    rows = runtime.checks(load_config(dotenv_path=env))
+    row = next(r for r in rows if r["item"] == "百炼端点(base_url)")
+    assert "token-plan.cn-beijing.maas.aliyuncs.com/api/v1" in row["detail"], row
+    assert "/compatible-mode/v1" in row["detail"], row
+    assert "sk-anything" not in row["detail"]
 
 
 def test_api_doctor_and_provision_do_not_leak_keys(monkeypatch, tmp_path):
@@ -231,7 +261,7 @@ def test_api_doctor_and_provision_do_not_leak_keys(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "BIN_DIR", bin_dir)
     monkeypatch.setattr(runtime, "_runnable", lambda p: (True, "ffmpeg version fake"))
     # provision 会顺手取身份权重 —— 测试里绝不联网，桩掉它（下载失败的真实路径另有测试）
-    from fastvideo.utils import faceid
+    from fastvideo4.utils import faceid
 
     monkeypatch.setattr(faceid, "fetch_weights", lambda *a, **k: ([], "测试跳过下载"))
 

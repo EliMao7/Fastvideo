@@ -13,10 +13,13 @@ dist/
 .coverage
 node_modules/
 web/dist/
-.claude/settings.local.json
 
-# ── 项目内置运行时（`fastvideo provision` 生成，二进制不入库）──
+# ── 项目内置运行时（`fastvideo4 provision` 生成，二进制不入库）──
 bin/*
 !bin/README.md
 models/*.onnx
 models/*.part
+
+# ── 一次性打包归档（内容与 .claude/skills/ 重复，且带 __MACOSX/.DS_Store 冗余）──
+/*.zip
+.claude/settings.local.json

@@ -18,12 +18,12 @@ import asyncio
 import sys
 from pathlib import Path
 
-from fastvideo.core.config import OUTPUT_DIR, load_config
-from fastvideo.core.cost import CostLedger
-from fastvideo.core.storage import RunStorage
-from fastvideo.providers.base import Capability, ProviderError
-from fastvideo.providers.factory import make_provider
-from fastvideo.utils import quality as q
+from fastvideo4.core.config import OUTPUT_DIR, load_config
+from fastvideo4.core.cost import CostLedger
+from fastvideo4.core.storage import RunStorage
+from fastvideo4.providers.base import Capability, ProviderError
+from fastvideo4.providers.factory import make_provider
+from fastvideo4.utils import quality as q
 
 for _stream in (sys.stdout, sys.stderr):  # Windows GBK 控制台 → UTF-8
     try:

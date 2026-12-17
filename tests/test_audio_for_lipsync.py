@@ -1,8 +1,13 @@
-"""对口型视频的语音质量回归。
+"""对白音频的质量回归。
 
-口型自然度的输入侧三要素：句间节奏（零间隔=抢话）、响度一致（漂移=嘴型幅度忽强忽弱）、
-情绪韵律（全平=AI 感）。另守两条架构性质：双人对白默认不喂单音轨口型（错口型比无口型
-更糟）、fallback 通道不吃 .env 覆盖（否则换道等于原地重试）。
+守三件事：① 多句拼接（`concat_wavs`）—— m7 在"镜头没被场景片段覆盖"时用它把该镜各句
+母带拼成一条对白音轨叠进画面，拼接必须不多不少、不改动母带本身；② 情绪韵律（全平=AI 感）
+要映射到 TTS 参数；③ 两条架构性质：双人对白默认不喂单音轨口型（错口型比无口型更糟）、
+fallback 通道不吃 .env 覆盖（否则换道等于原地重试）。
+
+（原来还测 `_shot_wav` 的句间换气与响度归一 —— 那是"把我们的 TTS 母带当驱动音频喂口型
+模型"的 A/B 链，已随换轨机制于 2026-11-25 下线；`concat_wavs` 的 `gap_sec` 现在生产侧
+不再传值，保留为工具函数的可选行为。）
 """
 
 from __future__ import annotations
@@ -10,10 +15,9 @@ from __future__ import annotations
 import wave
 from pathlib import Path
 
-from fastvideo.core.schema import AudioLine
-from fastvideo.providers.base import Capability
-from fastvideo.providers.factory import make_fallback
-from fastvideo.utils.audio import concat_wavs, normalize_wav, wav_duration
+from fastvideo4.providers.base import Capability
+from fastvideo4.providers.factory import make_fallback
+from fastvideo4.utils.audio import concat_wavs, wav_duration
 
 
 def _wav(path: Path, sec: float = 0.2, rate: int = 44100) -> Path:
@@ -35,39 +39,15 @@ def test_concat_inserts_breathing_gap(tmp_path):
     assert abs(wav_duration(tight) - 0.4) < 0.02  # 不传 gap 时行为不变
 
 
-def test_normalize_wav_keeps_duration_and_produces_file(tmp_path):
-    src = _wav(tmp_path / "src.wav", sec=0.5)
-    out = normalize_wav(src, tmp_path / "norm.wav")
-    assert out.exists() and out.stat().st_size > 0
-    assert abs(wav_duration(out) - 0.5) < 0.15  # loudnorm 不改变时长量级
-
-
-def test_shot_wav_returns_normalized_mix(tmp_path, storage):
-    from fastvideo.modules.m6_talk import _shot_wav
-
-    lines = [
-        AudioLine(
-            line_id="s1_0",
-            shot_id="s1",
-            character_id="c1",
-            text="甲",
-            wav_uri=str(_wav(storage.path("audio", "line_s1_0.wav"))),
-            duration_sec=0.2,
-        ),
-        AudioLine(
-            line_id="s1_1",
-            shot_id="s1",
-            character_id="c2",
-            text="乙",
-            wav_uri=str(_wav(storage.path("audio", "line_s1_1.wav"))),
-            duration_sec=0.2,
-        ),
-    ]
-    out = _shot_wav(lines, storage, "s1")
-    assert out.name == "shot_s1_mix.wav" and out.exists()
-    assert wav_duration(out) > 0.6  # 含句间隔
-    # 母带未被改动
-    assert (storage.root / "audio" / "line_s1_0.wav").exists()
+def test_concat_does_not_touch_the_master_wavs(tmp_path):
+    """拼接只产新文件：母带 `line_*.wav` 是配音的记账对象，被就地改掉就对不上账。"""
+    a = _wav(tmp_path / "line_s1_0.wav")
+    b = _wav(tmp_path / "line_s1_1.wav")
+    before = (a.read_bytes(), b.read_bytes())
+    out = concat_wavs([a, b], tmp_path / "merged.wav")
+    assert out.exists() and out.name == "merged.wav"
+    assert abs(wav_duration(out) - 0.4) < 0.02
+    assert (a.read_bytes(), b.read_bytes()) == before
 
 
 def test_edge_tts_emotion_maps_to_prosody(tmp_path, monkeypatch):
@@ -94,7 +74,7 @@ def test_edge_tts_emotion_maps_to_prosody(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "edge_tts", stub)
 
     # 绕过真 ffmpeg：把 mp3→wav 的转换替换成直接造 wav
-    import fastvideo.utils.ffmpeg as ff
+    import fastvideo4.utils.ffmpeg as ff
 
     def fake_run(args, **kw):
         _wav(Path(args[-1]))
@@ -102,7 +82,7 @@ def test_edge_tts_emotion_maps_to_prosody(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ff, "run_ffmpeg", fake_run)
 
-    from fastvideo.providers.edge_tts import EdgeTTSProvider
+    from fastvideo4.providers.edge_tts import EdgeTTSProvider
 
     dest = tmp_path / "line.wav"
     asyncio.run(
@@ -110,7 +90,7 @@ def test_edge_tts_emotion_maps_to_prosody(tmp_path, monkeypatch):
             "测试台词", voice="zh-CN-YunxiNeural", emotion="angry", dest=dest
         )
     )
-    from fastvideo.providers.edge_tts import edge_prosody
+    from fastvideo4.providers.edge_tts import edge_prosody
 
     # 断言跟着表走，不写死数字：写死过一次，改表时测试全红却没人知道哪个才是对的
     assert (captured["rate"], captured["pitch"]) == edge_prosody("angry")
@@ -119,20 +99,21 @@ def test_edge_tts_emotion_maps_to_prosody(tmp_path, monkeypatch):
 
 
 def test_fallback_provider_ignores_env_override(cfg):
-    """.env 的 FV3_TALK_MODEL 不能污染兜底通道：否则主备同一个坏模型，换道无效。"""
-    from fastvideo.core.config import ProviderRouting
+    """.env/run 的能力级模型覆盖不能污染兜底通道：否则主备同一个模型，换道等于原地重试。
+
+    原先这条挂在口型上（主 = wan2.7 driving_audio、备 = wan2.2-s2v，两条链 2026-11-04 已删，
+    口型现在根本没有兜底通道）；性质本身与通道无关，所以搬到仍在用的 t2i 兜底上继续守：
+    `make_fallback` 走的是 `overrides={}`，兜底只能拿 yaml 里它自己那个模型名。
+    """
+    from fastvideo4.core.config import ProviderRouting
 
     cfg.fake = False  # make_fallback 在 fake 模式下恒返回 None（Fake 全家桶不需要兜底）
-    cfg.routing["talk"] = ProviderRouting(
-        default="dashscope_wan27_audio", fallback="dashscope_wan22_s2v"
-    )
-    cfg.model_overrides["talk"] = "wan3.0-video"
+    cfg.routing["t2i"] = ProviderRouting(default="dashscope_wan27_image", fallback="dashscope_t2i")
+    cfg.model_overrides["t2i"] = "qwen-image-3.0"
     cfg.dashscope_api_key = "sk-test"
-    fb = make_fallback(Capability.TALK, cfg)
+    fb = make_fallback(Capability.T2I, cfg)
     assert fb is not None
-    # 关键性质：兜底模型 ≠ .env 覆盖值（否则主备同一个坏模型，换道等于原地重试）。
-    # 有覆盖时第一兜底 = 路由默认 provider 的 yaml 模型（wan2.7-i2v，支持 driving_audio）
-    assert fb.model != "wan3.0-video", f"兜底被 .env 污染: {fb.model}"
-    assert (
-        cfg.model_for("talk", "dashscope_i2v27", "wan2.7-i2v") == "wan3.0-video"
-    )  # 主通道仍尊重 .env
+    # 关键性质：兜底模型 ≠ .env 覆盖值（否则主备同一个未开通的模型，换道等于原地重试）
+    assert fb.model != "qwen-image-3.0", f"兜底被 .env 污染: {fb.model}"
+    # 主通道那边则**必须**尊重 .env 覆盖 —— 两边不是一条规则，别改成一个一个不改
+    assert cfg.model_for("t2i", "dashscope_t2i27", "wan2.7-image") == "qwen-image-3.0"

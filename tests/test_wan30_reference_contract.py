@@ -26,14 +26,14 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from fastvideo.core.assets import load_assets
-from fastvideo.core.config import AppConfig, load_config
-from fastvideo.core.cost import CostLedger
-from fastvideo.core.jobs import JobStore
-from fastvideo.core.schema import BaseInfo, DialogueLine, Script, Shot, ShotType
-from fastvideo.core.storage import RunStorage
-from fastvideo.modules.m4_scene import generate_scene_clips
-from fastvideo.providers.dashscope import DashScopeWan30TalkProvider
+from fastvideo4.core.assets import load_assets
+from fastvideo4.core.config import AppConfig, load_config
+from fastvideo4.core.cost import CostLedger
+from fastvideo4.core.jobs import JobStore
+from fastvideo4.core.schema import BaseInfo, DialogueLine, Script, Shot, ShotType
+from fastvideo4.core.storage import RunStorage
+from fastvideo4.modules.m4_scene import generate_scene_clips
+from fastvideo4.providers.dashscope import DashScopeWan30TalkProvider
 
 MEDIA_TYPES = {
     "first_frame",
@@ -124,13 +124,18 @@ def run(tmp_path):
     # 连 audio_map.json 一起落 —— 那才是 m5 的完整产物形态，而面板预览正是读它。
     _fake_wav(storage.root / "audio" / "line_s1_01_0.wav", seconds=4.0)
     _fake_wav(storage.root / "audio" / "line_s1_02_0.wav", seconds=4.0)
+    # 参考音频的唯一来源是**用户录音**（产品规则，2026-11-22）：
+    # 两个说话人各录一段，`reference_audio` 那几条契约断言才有东西可断言。
+    # 只给说话人录音是有意的 —— 没说话的人拿到名额等于挤掉说话的人。
+    _fake_wav(storage.root / "audio" / "voice_c1.wav", seconds=5.0)
+    _fake_wav(storage.root / "audio" / "voice_c2.wav", seconds=5.0)
     storage.save_json("audio_map.json", [ln.model_dump() for ln in _lines(storage)])
     return storage, script
 
 
 def _lines(storage: RunStorage) -> list:
     """m5 落盘的 audio_map.json 那两条台词（每角色 4 秒，总 8 秒 ≤ 官方 15 秒上限）。"""
-    from fastvideo.core.schema import AudioLine
+    from fastvideo4.core.schema import AudioLine
 
     return [
         AudioLine(
@@ -172,14 +177,21 @@ class _Capture:
         self.urls: list[str] = []
         self.headers: list[dict] = []
         self.uploads: list[tuple[str, str]] = []  # (type, 本地文件名)
+        self.upload_bases: list[str] = []  # 每次上传打的端点
 
     def install(self, monkeypatch, provider) -> None:
-        import fastvideo.utils.dashscope_upload as up
+        import fastvideo4.utils.dashscope_upload as up
 
         cap = self
 
-        async def fake_upload(api_key, model, path):
+        async def fake_upload(api_key, model, path, base_url=None):
+            # base_url 是端点跟随（`.env` 的 DASHSCOPE_BASE_URL）新增的形参：上传必须与
+            # 提交打同一个端点，否则专属端点不认公共端点签出的 oss:// URL。
+            assert base_url == provider.api_base, (
+                f"上传端点漂移：{base_url!r} != 提交端点 {provider.api_base!r}"
+            )
             Path(path).is_file()
+            cap.upload_bases.append(base_url or "")
             cap.uploads.append((Path(path).name, str(path)))
             return f"oss://dashscope-instant/fake/{Path(path).name}"
 
@@ -213,7 +225,7 @@ class _Capture:
 
         monkeypatch.setattr(provider, "_submit_task", fake_submit)
         monkeypatch.setattr(provider, "_query_task", fake_query)
-        monkeypatch.setattr("fastvideo.providers.dashscope._download", fake_download)
+        monkeypatch.setattr("fastvideo4.providers.dashscope._download", fake_download)
 
 
 def _cfg(**kw) -> AppConfig:
@@ -243,7 +255,6 @@ async def _reference_request(run, monkeypatch, cfg=None):
         storage,
         ledger,
         jobs,
-        lines=_lines(storage),
         frames={},
         skip_existing=False,
     )
@@ -259,11 +270,11 @@ async def test_budget_gate_stops_new_submits_without_touching_finished_clips(run
     """
     import json
 
-    from fastvideo.core import pause
-    from fastvideo.core.cost import CostLedger
-    from fastvideo.core.jobs import JobStore
-    from fastvideo.modules.m4_scene import generate_scene_clips
-    from fastvideo.providers.dashscope import DashScopeWan30TalkProvider
+    from fastvideo4.core import pause
+    from fastvideo4.core.cost import CostLedger
+    from fastvideo4.core.jobs import JobStore
+    from fastvideo4.modules.m4_scene import generate_scene_clips
+    from fastvideo4.providers.dashscope import DashScopeWan30TalkProvider
 
     storage, script = run
     cfg = _cfg()
@@ -295,7 +306,6 @@ async def test_budget_gate_stops_new_submits_without_touching_finished_clips(run
         storage,
         ledger,
         jobs,
-        lines=_lines(storage),
         frames={},
         skip_existing=False,
     )
@@ -316,7 +326,6 @@ async def test_budget_gate_stops_new_submits_without_touching_finished_clips(run
         storage,
         CostLedger(storage, budget_limit_cny=200.0),
         jobs,
-        lines=_lines(storage),
         frames={},
         skip_existing=False,
     )
@@ -462,6 +471,37 @@ async def test_voice_ref_audio_within_official_budget(run, monkeypatch):
     assert total <= 15.0 + 1e-6, f"参考音频总时长超官方 15 秒上限：{total}"
 
 
+async def test_user_recorded_voice_is_what_gets_sent(run, monkeypatch):
+    """「角色语音」的端到端实况：录了音的人用录音当 `reference_audio`，没录的人交给模型。
+
+    这是这条功能唯一真正要证的三件事在同一份请求里同时对上：
+    ① 发出去的样本来自用户那段录音（不是 m5 的 TTS 母带）；
+    ② 提示词里 `音频N` 的编号与 media 顺序逐位一致（`_reference_request` 这条老不变量）；
+    ③ 没样本的说话人在提示词里被**明确**交给模型，而不是留一句不提（否则模型会把
+       别人的音色套到他嘴上，两个人一个嗓子）。
+    """
+    from fastvideo4.core.voiceref import save_user_voice, user_voice_rel
+
+    storage, script = run
+    wav = storage.root / "audio" / "take.bin"
+    _fake_wav(wav, seconds=5.0)
+    save_user_voice(storage, "c1", wav)
+    # 女王这一位**没有角色语音**：参考音频的唯一来源就是录音，所以撤掉她的录音即可。
+    # （旧写法删的是配音母带 —— 那条路已整体删除，删母带现在什么都不改变。）
+    (storage.root / "audio" / "voice_c2.wav").unlink()
+
+    storage2, cfg, provider, cap, got, ledger = await _reference_request(run, monkeypatch)
+    media = cap.bodies[0]["input"]["media"]
+    auds = [Path(m["url"]).name for m in media if m["type"] == "reference_audio"]
+    assert auds == ["_voiceref_c1.wav"], f"只有录过音的八戒该拿到 音频N：{auds}"
+    # 那段样本的上游必须是录音本身（血缘断了的话，换语音就作废不到它）
+    assert storage2.upstream_of("audio/_voiceref_c1.wav") == [user_voice_rel("c1")]
+
+    prompt = cap.bodies[0]["input"]["prompt"]
+    assert "八戒的音色参考音频1" in prompt, prompt
+    assert "女王没有音色参考样本" in prompt and "由模型自动生成" in prompt, prompt
+
+
 async def test_missing_reference_files_never_send_empty_references(run, monkeypatch):
     """**回归 2026-10-13 的事故**：盘上没有角色图/场景图时，绝不能发出 `media=[]` 的参考请求。
 
@@ -485,7 +525,6 @@ async def test_missing_reference_files_never_send_empty_references(run, monkeypa
         storage,
         CostLedger(storage),
         jobs,
-        lines=[],
         frames={},
         skip_existing=False,
     )
@@ -520,7 +559,6 @@ async def test_first_last_body_when_no_reference_images(run, monkeypatch):
         storage,
         CostLedger(storage),
         JobStore(f"sqlite:///{storage.root / 'jobs.db'}"),
-        lines=_lines(storage),
         frames=frames,
         skip_existing=False,
     )
@@ -540,7 +578,7 @@ async def test_panel_preview_is_byte_identical_to_what_gets_sent(run, monkeypatc
     的素材时模型不会报错，只会把锁声意图错配到别的素材上。
     现在两边都走 `m4_scene.plan_inputs`，这条测试把它钉住。
     """
-    import fastvideo.app.api as api_mod
+    import fastvideo4.app.api as api_mod
 
     storage, _script = run
     # 两边必须用**同一份配置向量**：面板按 run_meta 恢复（`_cfg_for_run`），生成侧在

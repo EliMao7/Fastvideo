@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import pytest
 
-from fastvideo.core.config import ProviderRouting, load_config
-from fastvideo.core.cost import price_of
-from fastvideo.providers import protocols
-from fastvideo.providers.base import Capability
-from fastvideo.providers.factory import make_fallback, make_provider
+from fastvideo4.core.config import ProviderRouting, load_config
+from fastvideo4.core.cost import price_of
+from fastvideo4.providers import protocols
+from fastvideo4.providers.base import Capability
+from fastvideo4.providers.factory import make_fallback, make_provider
 
-KEYS = {"DASHSCOPE_API_KEY": "sk-test", "SILICONFLOW_API_KEY": "sk-sf", "FAL_KEY": "fal-test"}
+KEYS = {"DASHSCOPE_API_KEY": "sk-test", "DEEPSEEK_API_KEY": "sk-ds"}
 _MODEL_ENVS = (
     "FV3_TEXT_MODEL",
     "FV3_T2I_MODEL",
@@ -52,7 +52,7 @@ def test_blank_env_does_not_clobber_yaml(monkeypatch, tmp_path):
 
 def test_t2i_trial_model_reroutes_to_multimodal_provider(monkeypatch, tmp_path):
     """qwen-image-3.0 走 multimodal-generation，而不是万相异步 text2image 端点。"""
-    from fastvideo.providers.dashscope import DashScopeWan27ImageProvider
+    from fastvideo4.providers.dashscope import DashScopeWan27ImageProvider
 
     cfg = _cfg(monkeypatch, tmp_path, FV3_T2I_MODEL="qwen-image-3.0")
     p = make_provider(Capability.T2I, cfg)
@@ -62,37 +62,27 @@ def test_t2i_trial_model_reroutes_to_multimodal_provider(monkeypatch, tmp_path):
 
 
 def test_i2v_trial_model_reroutes_to_media_array_provider(monkeypatch, tmp_path):
-    from fastvideo.providers.dashscope import DashScopeI2V27Provider
+    from fastvideo4.providers.dashscope import DashScopeI2V27Provider
 
     cfg = _cfg(monkeypatch, tmp_path, FV3_I2V_MODEL="wan3.0-video")
     p = make_provider(Capability.I2V, cfg)
     assert isinstance(p, DashScopeI2V27Provider) and p.model == "wan3.0-video"
 
 
-def test_talk_trial_model_routes_to_its_real_protocol(monkeypatch, tmp_path):
-    """.env 写 `FV3_TALK_MODEL=<模型名>` 时，provider 必须改道到**该模型真正的口型协议**。
+def test_talk_model_stays_on_its_real_protocol(monkeypatch, tmp_path):
+    """`FV3_TALK_MODEL=wan3.0-video` 装配到的必须是**台词进提示词**那条协议。
 
-    wan3.0-video 与 wan2.7-i2v 都叫"视频大模型做口型"，协议却相反：
-    - `wan3.0-video`：media 枚举里**没有 driving_audio** → 台词写进提示词、模型自发声
-      （`TALK_SCRIPTED` → `dashscope_wan30_talk`）。曾按 2.7 那套发音频 → 每个对白镜头
-      一次真实 400（原文存在 tests/test_talk_fallback.py）。
-    - `wan2.7-i2v`：确实有 `media[].type=driving_audio` → 音频驱动（`TALK_MEDIA_AUDIO`）。
-    显式覆盖优先于模式表（见 factory._talk_route 的例外分支）：那是专家级的手动换通道，
-    喂错输入时通道自己会响亮拒绝，不是静默降级。
+    这条曾经还要断言 `wan2.7-i2v` 走 driving_audio（音频驱动）—— 那条链与 A/B 独立口型链
+    一起于 2026-11-04 删除，现在口型只剩 C 链一种输入形态：media 枚举里**没有** driving_audio，
+    台词写在提示词里由模型自己发声。曾按 2.7 那套发音频 → 每个对白镜头一次真实 400
+    （报文原文存在 tests/test_talk_fallback.py），所以"发错形态"仍是要钉的事。
     """
-    from fastvideo.providers.dashscope import (
-        DashScopeI2V27TalkProvider,
-        DashScopeWan30TalkProvider,
-    )
+    from fastvideo4.providers.dashscope import DashScopeWan30TalkProvider
 
     cfg = _cfg(monkeypatch, tmp_path, FV3_TALK_MODEL="wan3.0-video")
     p = make_provider(Capability.TALK, cfg)
     assert isinstance(p, DashScopeWan30TalkProvider) and p.model == "wan3.0-video"
     assert p.accepts_audio is False and p.supports_video_input is False
-
-    cfg2 = _cfg(monkeypatch, tmp_path, FV3_TALK_MODEL="wan2.7-i2v")
-    p2 = make_provider(Capability.TALK, cfg2)
-    assert isinstance(p2, DashScopeI2V27TalkProvider) and p2.model == "wan2.7-i2v"
 
 
 def test_fallback_is_the_paid_yaml_model_not_the_trial_one(monkeypatch, tmp_path):
@@ -102,7 +92,7 @@ def test_fallback_is_the_paid_yaml_model_not_the_trial_one(monkeypatch, tmp_path
     于是这里的"yaml 付费模型"从 wanx2.1-t2i-turbo 变成 wan2.7-image —— **判据没变**：
     兜底不吃 .env 的试用模型名。多钉一位：兜底也得收得了参考图，否则锁脸在这条路径上又断一次。
     """
-    from fastvideo.providers.dashscope import DashScopeWan27ImageProvider
+    from fastvideo4.providers.dashscope import DashScopeWan27ImageProvider
 
     cfg = _cfg(monkeypatch, tmp_path, FV3_T2I_MODEL="qwen-image-3.0")
     fb = make_fallback(Capability.T2I, cfg)
@@ -111,22 +101,9 @@ def test_fallback_is_the_paid_yaml_model_not_the_trial_one(monkeypatch, tmp_path
     assert fb.supports_reference_image is True
 
 
-def test_third_party_fallback_never_eats_dashscope_override(monkeypatch, tmp_path):
-    """SiliconFlow/可灵 上没有 qwen-image-3.0，覆盖漏进去会让兜底 404。"""
-    from fastvideo.providers.siliconflow import SiliconFlowT2IProvider
-
-    cfg = _cfg(monkeypatch, tmp_path, FV3_T2I_MODEL="qwen-image-3.0")
-    cfg.routing["t2i"] = ProviderRouting(default="dashscope_t2i", fallback="siliconflow_flux")
-    from fastvideo.providers import factory
-
-    p = factory._make_real("siliconflow_flux", Capability.T2I, cfg, overrides={})
-    assert isinstance(p, SiliconFlowT2IProvider)
-    assert p.model == "black-forest-labs/FLUX.1-dev"
-
-
 def test_r2v_model_not_clobbered_by_i2v_override(monkeypatch, tmp_path):
-    from fastvideo.providers.dashscope import DashScopeR2VProvider
-    from fastvideo.providers.factory import make_r2v_provider
+    from fastvideo4.providers.dashscope import DashScopeR2VProvider
+    from fastvideo4.providers.factory import make_r2v_provider
 
     cfg = _cfg(monkeypatch, tmp_path, FV3_I2V_MODEL="wan3.0-video")
     cfg.routing["r2v"] = ProviderRouting(default="dashscope_wan27_r2v")
@@ -171,7 +148,7 @@ def test_free_quota_placeholders_are_gone_and_real_prices_are_in():
     assert price_of("wan3.0-video@1080p", "i2v", 5.0) == 6.0, "1080P 是 720P 的两倍"
     assert price_of("wan3.0-video-prime@1080p", "talk", 5.0) == 9.0
     # 文本按 token：没有用量就记 0（不许编），有用量就按输入/输出两个价算
-    from fastvideo.core import pricing
+    from fastvideo4.core import pricing
 
     flash = pricing.resolve("qwen3.7-flash", "text")
     assert pricing.amount_of(flash, tokens_in=1_000_000, tokens_out=1_000_000) == 1.0
@@ -195,9 +172,9 @@ def test_video_cost_cap_rejects_overpriced_channel(monkeypatch, tmp_path):
     拦下时必须把**拦的价、上限、以及改哪个变量**写进报错：只说"超了"的报错会让用户
     去翻源码才知道 `FV3_MAX_VIDEO_COST_PER_SEC` 才是那个旋钮。
     """
-    from fastvideo.core.cost import price_of
-    from fastvideo.providers.base import Capability, ProviderError
-    from fastvideo.providers.factory import make_provider
+    from fastvideo4.core.cost import price_of
+    from fastvideo4.providers.base import Capability, ProviderError
+    from fastvideo4.providers.factory import make_provider
 
     cfg = _cfg(monkeypatch, tmp_path)
     p = make_provider(Capability.TALK, cfg)

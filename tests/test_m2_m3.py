@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from fastvideo.core.schema import Asset, BaseInfo
-from fastvideo.modules.m2_assets import build_assets
-from fastvideo.modules.m3_storyboard import build_storyboard
-from fastvideo.providers.base import ProviderError
-from fastvideo.providers.fake import FakeT2IProvider, FakeVLMProvider, fake_script
+from fastvideo4.core.schema import Asset, BaseInfo
+from fastvideo4.modules.m2_assets import build_assets
+from fastvideo4.modules.m3_storyboard import build_storyboard
+from fastvideo4.providers.base import ProviderError
+from fastvideo4.providers.fake import FakeT2IProvider, FakeVLMProvider, fake_script
 
 
 async def test_build_assets_registers_all(cfg, storage, ledger):
@@ -18,6 +18,55 @@ async def test_build_assets_registers_all(cfg, storage, ledger):
     assert len(assets) == 5
     assert all(a.uri and Asset(**a.model_dump()).uri for a in assets.values())
     assert storage.exists("asset_registry.json")
+
+
+async def test_build_assets_only_draws_just_that_asset(cfg, storage, ledger):
+    """单卡「生成」= 只画那一张：别人的缺口仍然缺着（那是「开始生成」的活）。
+
+    此前 `only` 只在"文件已在盘上"那条分支里被查到，缺口在更早的存在性检查处
+    返回 None，于是点一张卡把所有缺图的角色重画一遍（多烧钱 + 别人换脸）。
+    """
+    script = fake_script(BaseInfo(topic="t"))
+    await build_assets(
+        cfg,
+        FakeT2IProvider(),
+        script,
+        storage,
+        ledger,
+        kinds={"character"},
+        only={"c1"},
+    )
+    drawn = {e.note for e in ledger.entries}
+    assert drawn == {"char:c1"}
+    assert (storage.path("assets", "char_c1.png")).is_file()
+    assert not (storage.path("assets", "char_c2.png")).exists()  # 缺口没被顺手补
+
+
+async def test_build_assets_only_leaves_unregistered_existing_alone(cfg, storage, ledger):
+    """点名只画一张时，**名单外**的一张都不许重画（哪怕登记表被删了、哪怕它看着像缺口）。
+
+    上传替换走的是 uploads.json，登记表里可能压根没有这一条；旧逻辑把它当成"缺口"重画，
+    人上传的定妆照就这么被模型覆盖了。名单内那一张则是用户明确按了「▶」——现在要重画
+    （并以它的旧图为参考），所以断言从"零笔花费"改成"只有点名的那张花钱"。
+    """
+    script = fake_script(BaseInfo(topic="t"))
+    t2i = FakeT2IProvider()
+    await build_assets(cfg, t2i, script, storage, ledger)
+    before = {p.name: p.read_bytes() for p in (storage.root / "assets").glob("char_*.png")}
+    (storage.root / "asset_registry.json").unlink()  # 模拟：图在盘上、登记表没了
+    ledger.entries.clear()
+
+    await build_assets(
+        cfg, FakeT2IProvider(), script, storage, ledger, kinds={"character"}, only={"c1"}
+    )
+    assert [e.note for e in ledger.entries] == ["char:c1"], [e.note for e in ledger.entries]
+    after = {p.name: p.read_bytes() for p in (storage.root / "assets").glob("char_*.png")}
+    others = set(before) - {"char_c1.png"}
+    assert all(after[n] == before[n] for n in others), "名单外的一张都不许动"
+    assert after["char_c1.png"] != before["char_c1.png"], "点名的这张必须真的重画了"
+    assert (storage.root / "assets" / "char_c1.orig.png").is_file(), (
+        "原图要留底，卡片上的「↩ 恢复」才回得去"
+    )
 
 
 async def test_asset_retry_then_success(cfg, storage, ledger):
@@ -62,7 +111,7 @@ async def test_storyboard_regen_on_vlm_reject(cfg, storage, ledger):
 
 async def test_storyboard_distills_meta_prompt(cfg, storage, ledger):
     """元提示词必须经 TEXT 蒸馏（此前"你是AI绘画提示词专家…要求1-6"全文直塞绘图模型）。"""
-    from fastvideo.providers.fake import FakeTextProvider
+    from fastvideo4.providers.fake import FakeTextProvider
 
     script = fake_script(BaseInfo(topic="t"))
     t2i = FakeT2IProvider()
@@ -79,7 +128,7 @@ async def test_storyboard_distills_meta_prompt(cfg, storage, ledger):
 
 async def test_storyboard_distill_failure_falls_back(cfg, storage, ledger):
     """蒸馏失败退化原文，绝不阻塞管线。"""
-    from fastvideo.providers.fake import FakeTextProvider
+    from fastvideo4.providers.fake import FakeTextProvider
 
     class BrokenText(FakeTextProvider):
         async def chat(self, messages, json_schema=None, **kw):
@@ -164,7 +213,7 @@ async def test_asset_best_of_n_picks_via_vlm(cfg, storage, ledger):
             self.scored: list[str] = []
 
         async def review(self, media, *, rubric, dest=None):
-            from fastvideo.core.schema import ReviewResult
+            from fastvideo4.core.schema import ReviewResult
 
             self.n += 1
             self.scored.append(Path(media[0]).name)
@@ -198,7 +247,7 @@ async def test_storyboard_survives_flaky_judge(cfg, storage, ledger):
     passed+feedback、缺 score → review() 抛 ReviewParseError → 整个 storyboard
     步骤在出帧之后崩掉，用户再点一次逐步又付一遍钱。抽查是质量增益不是前置条件。
     """
-    from fastvideo.providers.base import ReviewParseError
+    from fastvideo4.providers.base import ReviewParseError
 
     class FlakyVLM(FakeVLMProvider):
         async def review(self, media, *, rubric, dest=None):
@@ -222,9 +271,9 @@ def test_scene_prompt_is_background_only_and_strips_characters():
     尾缀一句"无人物"压不住。而这张图现在是场景级生成的 reference_image（提示词里
     写明"空景背景（图中无人）"），图里若带了人，每个镜头都会多出路人。
     """
-    from fastvideo.core.config import AppConfig
-    from fastvideo.core.schema import BaseInfo, Character, Scene, Script
-    from fastvideo.modules.m2_assets import scene_background_prompt
+    from fastvideo4.core.config import AppConfig
+    from fastvideo4.core.schema import BaseInfo, Character, Scene, Script
+    from fastvideo4.modules.m2_assets import scene_background_prompt
 
     script = Script(
         base_info=BaseInfo(topic="t"),
@@ -261,9 +310,9 @@ def test_scene_prompt_rejects_plot_fragments_and_portrait_style_words():
     """
     import re
 
-    from fastvideo.core.config import AppConfig
-    from fastvideo.core.schema import BaseInfo, Character, Scene, Script
-    from fastvideo.modules.m2_assets import scene_background_prompt
+    from fastvideo4.core.config import AppConfig
+    from fastvideo4.core.schema import BaseInfo, Character, Scene, Script
+    from fastvideo4.modules.m2_assets import scene_background_prompt
 
     cfg = AppConfig(fake=True)
     cfg.style_suffix = (
@@ -302,3 +351,231 @@ def test_scene_prompt_rejects_plot_fragments_and_portrait_style_words():
     assert p.count("人物") == 1, f"『人物』只应出现在开头那句否定式里：{p}"
     # 地点与时间仍是主体：过滤不能把提示词滤成空壳
     assert "女儿国街道" in p and "日" in p
+
+
+# ──────────── 定妆照重画：有旧图走 image2image，没旧图仍走 text2image ────────────
+class RefSpyT2I(FakeT2IProvider):
+    """记录每次 generate 收到的 ref_image 与 prompt（同 test_480p_face_lock.RefSpy 的形状）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refs: list = []
+        self.prompts: list[str] = []
+
+    async def generate(self, prompt, **kw):  # type: ignore[override]
+        self.refs.append(kw.get("ref_image"))
+        self.prompts.append(prompt)
+        return await super().generate(prompt, **kw)
+
+
+async def test_portrait_first_draw_is_pure_text2image(cfg, storage, ledger):
+    """盘上没有这张脸时不假装 image2image：没有可继承的身份，硬塞参考图只会画出一个陌生人。"""
+    script = fake_script(BaseInfo(topic="t"))
+    t2i = RefSpyT2I()
+    assets = await build_assets(cfg, t2i, script, storage, ledger, kinds={"character"})
+    assert t2i.refs == [None] * len(script.characters), t2i.refs
+    assert all(a.meta["gen_mode"] == "text2image" for a in assets.values())
+    assert not any("参考图为唯一依据" in p for p in t2i.prompts), t2i.prompts
+
+
+async def test_portrait_redraw_uses_existing_one_as_reference(cfg, storage, ledger):
+    """被血缘标脏的旧定妆照还在盘上 → 重画要拿它当身份参考图（换风格不换脸）。"""
+    script = fake_script(BaseInfo(topic="t"))
+    await build_assets(cfg, FakeT2IProvider(), script, storage, ledger, kinds={"character"})
+    storage.mark_stale(
+        [f"assets/char_{c.character_id}.png" for c in script.characters],
+        reason="测试：外貌改了要重画",
+    )
+    t2i = RefSpyT2I()
+    ledger.entries.clear()
+    assets = await build_assets(cfg, t2i, script, storage, ledger, kinds={"character"})
+
+    for ch in script.characters:
+        got = t2i.refs[script.characters.index(ch)]
+        assert got is not None and Path(got).name == f"char_{ch.character_id}.png", t2i.refs
+        assert assets[f"char_{ch.character_id}"].meta["gen_mode"] == "image2image"
+        assert (
+            assets[f"char_{ch.character_id}"].meta["portrait_ref"]
+            == f"assets/char_{ch.character_id}.png"
+        )
+    # 提示词同时带"以参考图为准"和原文字外貌 —— 缺任何一半都会走偏：
+    # 只有图 → 改了外貌描述也画不回；只有文字 → 又变成凭空换脸
+    assert all("参考图为唯一依据" in pr for pr in t2i.prompts), t2i.prompts
+    assert all(ch.appearance in pr for ch, pr in zip(script.characters, t2i.prompts))
+
+
+async def test_portrait_ref_dropped_when_provider_cannot_take_it(cfg, storage, ledger):
+    """备选供应商不吃参考图：记一条可见事件后按 text2image 重画，绝不"静默丢条件"。
+
+    事件必须存在 —— 这张新脸会被 m3 首帧、m4 场景、m6 口型一路继承下去。
+    """
+
+    class NoRefT2I(FakeT2IProvider):
+        supports_reference_image = False
+
+    script = fake_script(BaseInfo(topic="t"))
+    await build_assets(cfg, FakeT2IProvider(), script, storage, ledger, kinds={"character"})
+    storage.mark_stale(
+        [f"assets/char_{c.character_id}.png" for c in script.characters], reason="测试"
+    )
+    ledger.entries.clear()
+    assets = await build_assets(cfg, NoRefT2I(), script, storage, ledger, kinds={"character"})
+
+    evs = [e for e in storage.read_events() if e.get("status") == "ref_condition_dropped"]
+    assert len(evs) == len(script.characters), evs
+    assert all(e["reason"] == "provider_no_capability" for e in evs), evs
+    assert all(a.meta["gen_mode"] == "text2image" for a in assets.values())
+
+
+async def test_portrait_candidates_also_conditioned_on_existing(cfg, storage, ledger):
+    """抽卡路径同样吃参考图：否则「重画 + 抽卡」这条路会悄悄退回换脸模式。"""
+    cfg.asset_candidates = 2
+    script = fake_script(BaseInfo(topic="t"))
+    script.characters = script.characters[:1]
+    await build_assets(cfg, FakeT2IProvider(), script, storage, ledger, kinds={"character"})
+    storage.mark_stale(["assets/char_c1.png"], reason="测试")
+    t2i = RefSpyT2I()
+    ledger.entries.clear()
+    assets = await build_assets(
+        cfg, t2i, script, storage, ledger, kinds={"character"}, vlm=FakeVLMProvider()
+    )
+    assert len(t2i.refs) == 2, t2i.refs  # 两张候选
+    assert all(r is not None and Path(r).name == "char_c1.png" for r in t2i.refs), t2i.refs
+    assert assets["char_c1"].meta["gen_mode"] == "image2image", assets["char_c1"].meta
+
+
+async def test_uploaded_portrait_redrawn_only_when_named(cfg, storage, ledger):
+    """人上传的定妆照：整批跑绝不覆盖，但**点这张卡的「▶」就要重画**（以它自己为参考）。
+
+    两件事必须同时成立，缺一边都出过事故：
+    - 覆盖 → 「换定妆照」这个动作毫无意义（用户传完点开始生成，脸又被模型换回去）；
+    - 永不重画 → 点了毫无反应（2026-11-06 实测：改了描述想按新描述重画，什么也没发生）。
+    """
+    from fastvideo4.core.storage import original_of
+
+    script = fake_script(BaseInfo(topic="t"))
+    cid = script.characters[0].character_id
+    dest = storage.path("assets", f"char_{cid}.png")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(b"human-uploaded-face")
+    storage.save_json("uploads.json", {f"assets/char_{cid}.png": {"ts": "x"}})
+
+    # ① 整批：一张都不许碰上传的图
+    await build_assets(cfg, RefSpyT2I(), script, storage, ledger, kinds={"character"})
+    assert dest.read_bytes() == b"human-uploaded-face", "整批跑把人工上传的定妆照冲掉了"
+
+    # ② 点名画这一张：必须动手，并且拿这张上传的图当身份参考
+    t2i = RefSpyT2I()
+    ledger.entries.clear()
+    assets = await build_assets(cfg, t2i, script, storage, ledger, kinds={"character"}, only={cid})
+    drawn = [e.note for e in ledger.entries if e.note and e.note.startswith("char")]
+    assert drawn == [f"char:{cid}"], drawn
+    assert t2i.refs[0] is not None and Path(t2i.refs[0]).name == f"char_{cid}.png", t2i.refs
+    m = assets[f"char_{cid}"].meta
+    assert m["gen_mode"] == "image2image", m
+    ev = [e for e in storage.read_events() if e.get("status") == "portrait_redraw"]
+    assert ev and ev[-1]["anchor"] == "uploaded", ev
+    # 原图留底 + 上传台账都还在：「↩ 恢复」回得去，这个格子也仍归人管
+    assert original_of(dest).read_bytes() == b"human-uploaded-face"
+    assert storage.exists("uploads.json")
+
+
+# ──────────── 场景图重画：有旧图走 image2image，没旧图仍走 text2image ────────────
+# 与上面定妆照那组**一一对应**：场景图不是独立产物，它是场景片段 `reference_image` 里的
+# 布景依据（提示词写着"空间结构、陈设与光线以背景参考图为准"）。以前这条永远 text2image，
+# 等于每次重画都凭空换一间屋子 —— 一场戏被拆成多段时各段布景必然对不上，下游无从补救。
+
+
+async def test_scene_first_draw_is_pure_text2image(cfg, storage, ledger):
+    """还没有这张背景图时不假装 image2image：没有可继承的空间，硬塞参考图只会画出不存在的屋子。"""
+    script = fake_script(BaseInfo(topic="t"))
+    t2i = RefSpyT2I()
+    assets = await build_assets(cfg, t2i, script, storage, ledger, kinds={"scene"})
+    assert t2i.refs == [None] * len(script.scenes), t2i.refs
+    assert all(a.meta["gen_mode"] == "text2image" for a in assets.values()), [
+        a.meta for a in assets.values()
+    ]
+    assert not any("参考图为唯一依据" in p for p in t2i.prompts), t2i.prompts
+
+
+async def test_scene_redraw_uses_existing_one_as_reference(cfg, storage, ledger):
+    """被标脏的旧背景还在盘上 → 以它为**空间参考**重画：同一间屋子换光线换构图。"""
+    script = fake_script(BaseInfo(topic="t"))
+    await build_assets(cfg, FakeT2IProvider(), script, storage, ledger, kinds={"scene"})
+    storage.mark_stale(
+        [f"assets/scene_{s.scene_id}.png" for s in script.scenes],
+        reason="测试：背景提示词改了要重画",
+    )
+    t2i = RefSpyT2I()
+    ledger.entries.clear()
+    assets = await build_assets(cfg, t2i, script, storage, ledger, kinds={"scene"})
+
+    for i, sc in enumerate(script.scenes):
+        got = t2i.refs[i]
+        assert got is not None and Path(got).name == f"scene_{sc.scene_id}.png", t2i.refs
+        m = assets[f"scene_{sc.scene_id}"].meta
+        assert m["gen_mode"] == "image2image", m
+        # 条件语料与文字描述必须同时在场：只有图 → 改了提示词也画不回；
+        # 只有文字 → 又变成凭空换一间屋子
+        assert "参考图为唯一依据" in t2i.prompts[i], t2i.prompts[i]
+        assert sc.location in t2i.prompts[i], t2i.prompts[i]
+        # 参考图条件绝不能把"空景"这条保命声明挤掉（背景里长出人会污染整段参考素材）
+        assert "没有任何人物" in t2i.prompts[i], t2i.prompts[i]
+
+
+async def test_scene_ref_dropped_when_provider_cannot_take_it(cfg, storage, ledger):
+    """供应商不吃参考图：记一条可见事件后按 text2image 重画，绝不静默丢条件。
+
+    事件必须存在 —— 这间"新屋子"会被这一场所有场景片段继承，而界面看不出差别。
+    """
+
+    class NoRefT2I(FakeT2IProvider):
+        supports_reference_image = False
+
+    script = fake_script(BaseInfo(topic="t"))
+    await build_assets(cfg, FakeT2IProvider(), script, storage, ledger, kinds={"scene"})
+    storage.mark_stale([f"assets/scene_{s.scene_id}.png" for s in script.scenes], reason="测试")
+    ledger.entries.clear()
+    assets = await build_assets(cfg, NoRefT2I(), script, storage, ledger, kinds={"scene"})
+
+    evs = [
+        e
+        for e in storage.read_events()
+        if e.get("status") == "ref_condition_dropped" and e.get("scene")
+    ]
+    assert len(evs) == len(script.scenes), evs
+    assert all(e["reason"] == "provider_no_capability" for e in evs), evs
+    assert all(a.meta["gen_mode"] == "text2image" for a in assets.values())
+
+
+async def test_uploaded_scene_redrawn_only_when_named(cfg, storage, ledger):
+    """人上传的背景图：整批跑绝不覆盖，但**点这张卡的「▶ 重画」就要动手**（以它自己为参考）。
+
+    与定妆照同一套两难：覆盖 → 上传没意义；永不重画 → 改了提示词点了毫无反应。
+    """
+    from fastvideo4.core.storage import original_of
+
+    script = fake_script(BaseInfo(topic="t"))
+    sid = script.scenes[0].scene_id
+    dest = storage.path("assets", f"scene_{sid}.png")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(b"human-uploaded-room")
+    storage.save_json("uploads.json", {f"assets/scene_{sid}.png": {"ts": "x"}})
+
+    # ① 整批：不许碰上传的图
+    await build_assets(cfg, RefSpyT2I(), script, storage, ledger, kinds={"scene"})
+    assert dest.read_bytes() == b"human-uploaded-room", "整批跑把人工上传的场景图冲掉了"
+
+    # ② 点名画这一场：必须动手，并拿这张上传的图当空间参考
+    t2i = RefSpyT2I()
+    ledger.entries.clear()
+    assets = await build_assets(cfg, t2i, script, storage, ledger, kinds={"scene"}, only={sid})
+    drawn = [e.note for e in ledger.entries if e.note and e.note.startswith("scene")]
+    assert drawn == [f"scene:{sid}"], drawn
+    assert t2i.refs[0] is not None and Path(t2i.refs[0]).name == f"scene_{sid}.png", t2i.refs
+    assert assets[f"scene_{sid}"].meta["gen_mode"] == "image2image", assets[f"scene_{sid}"].meta
+    ev = [e for e in storage.read_events() if e.get("status") == "scene_image_redraw"]
+    assert ev and ev[-1]["anchor"] == "uploaded", ev
+    # 原图留底 + 上传台账都还在：「↩ 恢复」回得去，这个格子也仍归人管
+    assert original_of(dest).read_bytes() == b"human-uploaded-room"
+    assert storage.exists("uploads.json")

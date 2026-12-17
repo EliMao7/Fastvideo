@@ -1,4 +1,4 @@
-# FastVideo 🎬
+# FastVideo4 🎬
 
 输入一个主题，产出一部带对白、带口型、带转场的 AI 短剧 —— **全程走 API，不需要 GPU**。
 
@@ -9,56 +9,65 @@
 
 ## 多模态 Agent 编排
 
-同一个 run 两种走法、**一份执行器**：分步（面板 / `fastvideo step`）或图（`fastvideo graph`）。
+同一个 run 两种走法、**一份执行器**：分步（面板 / `fastvideo4 step`）或图（`fastvideo4 graph`）。
 缺口由 `core/progress.py` 从盘上算，执行只走 `core/stages.py` 这一份装配。
 
 ```mermaid
 flowchart LR
     S["剧本"] --> A["角色图 ‖ 场景图"]
-    A --> V["场景视频<br/>立绘+场景图+音色样本+提示词<br/>→ 一次调用出画面·语音·口型"]
+    A --> V["场景视频<br/>立绘+场景图+音色样本（只来自角色页录的语音）+提示词<br/>→ 一次调用出画面·语音·口型"]
     V --> C["成片<br/>剪辑 → 一致性度量 → 闸门 → 终审"]
     C --> G{"人审"}
     G -- 点名重出某几组 --> V
     G -- 收片 --> F(["final.mp4"])
 ```
 
-| 步骤        | 产出                                   | 模型                                 | 人能做什么                                              |
-| ----------- | -------------------------------------- | ------------------------------------ | ------------------------------------------------------- |
-| ① 剧本     | `script.json`                        | `qwen3.7-flash`                    | 编辑剧本稿（任意排版都能存）· 按意见重写 · 删除重生成 |
-| ② 角色图   | `assets/char_*.png`                  | `wan2.7-image`                     | 生成 / 恢复 / 上传 / 改外貌描述（立绘是全片身份锚点）   |
-| ③ 场景图   | `assets/scene_*.png`                 | `wan2.7-image`                     | 同上；长场景拆出的多段共用同一张场景图                  |
-| ④ 场景视频 | `clips/scene_*.mp4` + 同名 `.json` | `wan3.0-video` · `cosyvoice-v2` | 改提示词、增删参考图、改时长、只重出某一组              |
-| ⑤ 成片     | `final/final.mp4` + 字幕 + 度量报告  | FFmpeg + `qwen-vl-plus`            | 看片、点名重出、改字幕后只重跑剪辑                      |
+| 步骤        | 产出                                          | 模型                                 | 人能做什么                                                                                                    |
+| ----------- | --------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| ① 剧本     | `script.json`                               | `qwen3.7-flash`                    | 编辑剧本稿（任意排版都能存）· 按意见重写 · 删除重生成                                                       |
+| ② 角色图   | `assets/char_*.png` + `audio/voice_*.wav` | `wan2.7-image`                     | 生成 / 恢复 / 上传 / 改外貌描述（立绘是全片身份锚点）· 「🎙 按住说话」录角色语音（= 这个角色的嗓子）         |
+| ③ 场景图   | `assets/scene_*.png`                        | `wan2.7-image`                     | 同上；长场景拆出的多段共用同一张场景图                                                                        |
+| ④ 场景视频 | `clips/scene_*.mp4` + 同名 `.json`        | `wan3.0-video` · `cosyvoice-v2` | 改提示词、增删参考图、改时长、只重出某一组；录过音的角色按 `音色参考音频N` 用那副嗓子，没录的由模型自动生成 |
+| ⑤ 成片     | `final/final.mp4` + 字幕 + 度量报告         | FFmpeg + `qwen-vl-plus`            | 看片、点名重出、改字幕后只重跑剪辑                                                                            |
 
-## 快速开始
+## 快速开始：三条命令打开面板
+
+先装两样免费软件：[Miniconda](https://docs.conda.io/en/latest/miniconda.html) 和
+[Node.js](https://nodejs.org/zh-cn)（没有 node 就只有后台、打不开界面）。
 
 ```bash
-./scripts/setup.sh                                       # .venv → 按 lock 装依赖 → pip install -e .
-                                                         # → provision(ffmpeg/权重/.env) → web 构建 → doctor
-fastvideo new --topic "校园喜剧" --duration 30 --fake    # Fake：零成本、无需 KEY
-fastvideo step <run_id>                                 # 点一次补一步，共 5 次
-
-fastvideo doctor --probe                                # 真跑前先探活（欠费/未开通别等烧钱才知道）
-fastvideo new --topic "职场新人的第一天" --resolution 720P --budget 150
-fastvideo step <run_id>                                 # 到上限会停下问人：
-fastvideo budget-continue <run_id> 200                 #   抬上限，从停下处接着跑
-
-pip install -e ".[web]" && fastvideo serve              # 面板 :8000（web/ 里 npm run dev 可热更新）
+./scripts/setup.sh          # 装环境。Windows 上换成 .\scripts\setup.ps1
+conda activate fastvideo3   # 每次新开终端都要先这句
+fastvideo4 serve            # 然后浏览器打开 http://127.0.0.1:8000
 ```
 
-推荐用面板：每步之间能改剧本稿、换定妆照、删图重出、只重跑某一组。常用命令行：
+## 命令行（与面板同一份执行器）
+
+不想开浏览器时用这些命令，和面板走的是同一条流水线，**两边可以交替**（面板建的任务命令行接着补，反过来也行）。
+
+```bash
+fastvideo4 new --topic "校园喜剧" --duration 30 --fake    # Fake：零成本、无需 KEY
+fastvideo4 step <run_id>                                 # 点一次补一步，共 5 次
+
+fastvideo4 doctor --probe                                # 真跑前先探活（欠费/未开通别等烧钱才知道）
+fastvideo4 new --topic "职场新人的第一天" --resolution 720P --budget 150
+fastvideo4 step <run_id>                                 # 到上限会停下问人：
+fastvideo4 budget-continue <run_id> 200                  #   抬上限，从停下处接着跑
+```
+
+常用命令：
 
 | 想做的事                             | 命令                                                                                     |
 | ------------------------------------ | ---------------------------------------------------------------------------------------- |
-| 按意见改剧本（只作废真被改到的镜头） | `fastvideo script-regen <run> --prompt "…" --mode revise`                            |
-| 只重出一张图 / 一组视频              | `fastvideo asset-gen` · `fastvideo scene-gen`                                     |
-| 进度 / 成本 / 降级 / 一致性          | `fastvideo cost <run>` · `consistency <run>` · `output/<run>/run_summary.json`  |
+| 按意见改剧本（只作废真被改到的镜头） | `fastvideo4 script-regen <run> --prompt "…" --mode revise`                            |
+| 只重出一张图 / 一组视频              | `fastvideo4 asset-gen` · `fastvideo4 scene-gen`                                     |
+| 进度 / 成本 / 降级 / 一致性          | `fastvideo4 cost <run>` · `consistency <run>` · `output/<run>/run_summary.json`  |
 | 只重跑剪辑（零 API 费）/ 消融四臂    | `python scripts/recompose_final.py <run>` · `python scripts/run_ablation.py --fake` |
 
 ## 项目结构
 
 ```
-fastvideo/
+fastvideo4/
 ├── core/       # 判据：config(档位) progress(缺口) stages(唯一装配) storage(产物+血缘+事件)
 │               #   scenegroup/voiceref/voice_budget draft_norm+script_text cost/pricing/pause tasklock
 ├── modules/    # 执行：m1 剧本 → m9 度量（与教学章节 1:1；m4_scene 是当前主干）
@@ -86,7 +95,7 @@ output/<run_id>/# script.json assets/ storyboard/ audio/ clips/ final/ qc/
 | 台账        | SQLite JobStore + JSON 文件：`cost.json` 逐条计费 · `events.jsonl` 全事件 · `lineage.json` 血缘 · `degradations.json` 降级                                                                       |
 | HTTP        | httpx + tenacity 直连（不套 LLM 框架：请求形状、错误文本、计费口径都能直接读）                                                                                                                              |
 
-**档位差异**（`GET /api/resolutions` 就是这张表；单价来自 `pricing.yaml`，`fastvideo refresh-prices` 回写）：
+**档位差异**（`GET /api/resolutions` 就是这张表；单价来自 `pricing.yaml`，`fastvideo4 refresh-prices` 回写）：
 
 | 档位           | 成片尺寸   | 30 秒预估  | 锁脸 | 度量 | 自动重拍     | 立绘抽卡  |
 | -------------- | ---------- | ---------- | ---- | ---- | ------------ | --------- |
@@ -99,10 +108,16 @@ output/<run_id>/# script.json assets/ storyboard/ audio/ clips/ final/ qc/
 ## 开发者
 
 ```bash
-pip install -e ".[dev]" && ruff check . && mypy fastvideo
+pip install -e ".[dev]" && ruff check . && mypy fastvideo4
 pytest          # 离线：单元 + Fake 全链路 + Web API（无需 KEY）
 pytest -m api   # 真实 API 冒烟（需 .env）
-cd web && npm ci && npm run build
+cd web && npm ci && npm run build          # 产物 web/dist 由后端同源托管；index.html 带 no-cache，
+                                           # 构建完普通刷新就是新版
+
+fastvideo4 serve --reload                  # 改后端代码自动重启
+cd web && npm run dev                      # 改前端要热更新：→ :5173，/api 自动代理到 :8000
+fastvideo4 serve --host 0.0.0.0 --port 8710  # 局域网里另一台机器打开面板
+python -m uvicorn fastvideo4.app.api:app --port 8000  # 不想装 fastvideo4 命令时，仓库根直接起
 ```
 
 三条硬规矩（都有测试钉着）：**同一事实只有一份实现** · **降级必须响亮**（进 `degradations.json`

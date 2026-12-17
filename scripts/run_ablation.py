@@ -23,15 +23,15 @@ import json
 import sys
 import time
 
-from fastvideo.core.config import OUTPUT_DIR, load_config
-from fastvideo.core.schema import BaseInfo, Script
-from fastvideo.core.stages import build_context
-from fastvideo.core.storage import RunStorage
-from fastvideo.modules.m2_assets import build_assets
-from fastvideo.modules.m3_storyboard import build_storyboard
-from fastvideo.modules.m9_metrics import compare_table
-from fastvideo.providers.base import Capability
-from fastvideo.providers.factory import make_fallback
+from fastvideo4.core.config import OUTPUT_DIR, load_config
+from fastvideo4.core.schema import BaseInfo, Script
+from fastvideo4.core.stages import build_context
+from fastvideo4.core.storage import RunStorage
+from fastvideo4.modules.m2_assets import build_assets
+from fastvideo4.modules.m3_storyboard import build_storyboard
+from fastvideo4.modules.m9_metrics import compare_table
+from fastvideo4.providers.base import Capability
+from fastvideo4.providers.factory import make_fallback
 
 for _stream in (sys.stdout, sys.stderr):  # Windows GBK 控制台 → UTF-8（与 CLI 同款容错）
     try:
@@ -43,7 +43,7 @@ DEFAULT_ARMS = ["consistency_off", "ref_only", "ref_plus_r2v", "full_cinema"]
 
 
 async def _gen_script(cfg, topic: str, storage: RunStorage) -> dict:
-    from fastvideo.modules.m1_scripting import generate_script
+    from fastvideo4.modules.m1_scripting import generate_script
 
     ctx = build_context(cfg, storage)
     script = await generate_script(
@@ -104,8 +104,8 @@ async def _run_arm(
     if with_shots:
         # 只有跑到 m4 才会有 shot_gen{route} 事件 —— r2v_ratio 列在 keyframes-only
         # 形态下是 None（未测，不是 0）。真实消融建议开：i2v 480P×短时长成本可控。
-        from fastvideo.modules.m4_shots import generate_shots
-        from fastvideo.providers.factory import make_r2v_provider
+        from fastvideo4.modules.m4_shots import generate_shots
+        from fastvideo4.providers.factory import make_r2v_provider
 
         await generate_shots(
             cfg,
@@ -131,7 +131,7 @@ async def _run_arm(
 
 
 async def _measure(cfg, script, assets, frames, storage, ctx, vlm) -> dict:
-    from fastvideo.modules.m9_metrics import measure_consistency
+    from fastvideo4.modules.m9_metrics import measure_consistency
 
     return await measure_consistency(
         cfg,
@@ -163,7 +163,8 @@ def main() -> int:
 
     async def go() -> list[dict]:
         base_id = f"abl_{ts}_script"
-        base_cfg = load_config(quality="cinema", ablation=arms[0])
+        # 画质档的参数叫 resolution（旧 quality 名 2026-10 就退役了；这里一直是坏签名，一跑就 TypeError）
+        base_cfg = load_config(resolution="1080P", ablation=arms[0])
         base_cfg.fake = args.fake
         script_json = await _gen_script(base_cfg, args.topic, RunStorage(base_id))
         results = []

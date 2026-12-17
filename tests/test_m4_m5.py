@@ -2,13 +2,13 @@
 
 from pathlib import Path
 
-from fastvideo.core.schema import BaseInfo, ShotType
-from fastvideo.modules.m2_assets import build_assets
-from fastvideo.modules.m3_storyboard import build_storyboard
-from fastvideo.modules.m4_shots import generate_shots, shots_need_i2v
-from fastvideo.modules.m5_audio import synthesize_dialogues
-from fastvideo.providers.fake import FakeI2VProvider, FakeT2IProvider, FakeTTSProvider, fake_script
-from fastvideo.utils.ffmpeg import probe_duration
+from fastvideo4.core.schema import BaseInfo, ShotType
+from fastvideo4.modules.m2_assets import build_assets
+from fastvideo4.modules.m3_storyboard import build_storyboard
+from fastvideo4.modules.m4_shots import generate_shots, shots_need_i2v
+from fastvideo4.modules.m5_audio import synthesize_dialogues
+from fastvideo4.providers.fake import FakeI2VProvider, FakeT2IProvider, FakeTTSProvider, fake_script
+from fastvideo4.utils.ffmpeg import probe_duration
 
 
 async def _frames(cfg, storage, ledger):
@@ -21,19 +21,16 @@ async def _frames(cfg, storage, ledger):
 
 def test_shots_need_i2v_mode_filter():
     script = fake_script(BaseInfo(topic="t"))
-    assert len(shots_need_i2v(script, "s2v_direct")) == 3  # 仅动作/风景
-    # 默认档 v2v_overlay：对白镜头**也要**先出运动片段，口型才有东西可重对。
     # 漏掉这一条 = 口型通道拿不到片段 → 静默降级叠音（用户看到的"没有对口型"）。
-    assert len(shots_need_i2v(script, "v2v_overlay")) == 6
     assert len(shots_need_i2v(script, "audio_overlay")) == 6  # 对话镜头也进 I2V
 
 
 async def test_generate_shots_parallel(cfg, storage, ledger, jobs):
     script, frames = await _frames(cfg, storage, ledger)
-    # talk_mode 固定为 s2v_direct：本用例只测"并行出片 + 台账"，镜头集合=动作/风景 3 个
-    # （默认档 v2v_overlay 会把对白镜头也带上，由 test_shots_need_i2v_mode_filter 覆盖）
+    # talk_mode 固定为 scripted_talk：本用例只测"并行出片 + 台账"，镜头集合=动作/风景 3 个
+    # （audio_overlay 会把对白镜头也带上，由 test_shots_need_i2v_mode_filter 覆盖）
     clips = await generate_shots(
-        cfg, FakeI2VProvider(), script, frames, storage, ledger, jobs, talk_mode="s2v_direct"
+        cfg, FakeI2VProvider(), script, frames, storage, ledger, jobs, talk_mode="scripted_talk"
     )
     assert len(clips) == 3
     for p in clips.values():
@@ -68,8 +65,8 @@ async def test_synthesize_dialogues(cfg, storage, ledger):
 
 def test_motion_prompt_describes_movement_not_meta():
     """i2v motion prompt：动作+运镜+节奏，不含元提示词指令文字。"""
-    from fastvideo.core.config import AppConfig
-    from fastvideo.modules.m4_shots import _motion_prompt
+    from fastvideo4.core.config import AppConfig
+    from fastvideo4.modules.m4_shots import _motion_prompt
 
     script = fake_script(BaseInfo(topic="t"))
     shot = next(s for s in script.all_shots() if s.type is ShotType.ACTION)
@@ -90,7 +87,7 @@ async def test_all_candidates_fail_yields_still_fallback(cfg, storage, ledger, j
         storage,
         ledger,
         jobs,
-        talk_mode="s2v_direct",
+        talk_mode="scripted_talk",
     )
     assert len(clips) == 3  # 全部镜头仍交付
     for p in clips.values():
@@ -112,7 +109,7 @@ async def test_fallback_provider_saves_shot(cfg, storage, ledger, jobs):
         ledger,
         jobs,
         fallback=FakeI2VProvider(),
-        talk_mode="s2v_direct",
+        talk_mode="scripted_talk",
     )
     assert len(clips) == 3
     events = [e for e in storage.read_events() if e.get("status") == "fallback_used"]
@@ -124,7 +121,7 @@ async def test_fallback_provider_saves_shot(cfg, storage, ledger, jobs):
 
 async def test_best_of_n_uses_multi_frame_review(cfg, storage, ledger, jobs):
     """best-of-N 每候选抽 3 帧评运动（此前 1 帧评不出闪帧/漂移/卡顿）。"""
-    from fastvideo.providers.fake import FakeVLMProvider
+    from fastvideo4.providers.fake import FakeVLMProvider
 
     cfg.candidates_per_shot = 2
     script, frames = await _frames(cfg, storage, ledger)
@@ -136,7 +133,7 @@ async def test_best_of_n_uses_multi_frame_review(cfg, storage, ledger, jobs):
             self.n = 0
 
         async def review(self, media, *, rubric, dest=None):
-            from fastvideo.core.schema import ReviewResult
+            from fastvideo4.core.schema import ReviewResult
 
             self.frame_counts.append(len(media))
             self.n += 1
@@ -152,7 +149,7 @@ async def test_best_of_n_uses_multi_frame_review(cfg, storage, ledger, jobs):
         ledger,
         jobs,
         vlm=vlm,
-        talk_mode="s2v_direct",
+        talk_mode="scripted_talk",
     )
     assert len(clips) == 3
     assert vlm.frame_counts and all(c == 3 for c in vlm.frame_counts)

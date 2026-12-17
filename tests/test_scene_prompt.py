@@ -16,8 +16,8 @@ import json
 import pytest
 from test_scene_groups import _scene, _script, _shot
 
-from fastvideo.core.scenegroup import SceneGroup, group_scenes, plan_references
-from fastvideo.modules.m4_scene import scene_duration_sec, scene_prompt, transition_word
+from fastvideo4.core.scenegroup import SceneGroup, group_scenes, plan_references
+from fastvideo4.modules.m4_scene import scene_duration_sec, scene_prompt, transition_word
 
 
 def _two_shot_script():
@@ -37,7 +37,7 @@ def _two_shot_script():
 
 
 def _char_map():
-    from fastvideo.core.schema import Character
+    from fastvideo4.core.schema import Character
 
     return {
         "queen": Character(
@@ -86,7 +86,7 @@ def test_timestamps_follow_group_windows_exactly(cfg):
 
 def test_scene_duration_rounds_up_and_clamps_to_api_range():
     """duration 必须是 [2,30] 的整数；向上取整（少给一秒会切掉最后一句的尾巴）。"""
-    from fastvideo.core.scenegroup import MAX_CLIP_SEC
+    from fastvideo4.core.scenegroup import MAX_CLIP_SEC
 
     def g(dur: float) -> SceneGroup:
         return SceneGroup("s", ("s",), ("a",), dur, "地", "日", (), {"a": (0.0, dur)})
@@ -108,12 +108,39 @@ def test_dialogue_is_verbatim_and_speaker_named(cfg):
     assert "口型与台词严格同步" in p and "保持闭口" in p
 
 
-def test_timbre_anchor_covers_the_whole_group_once(cfg):
-    """音色锚按**整组**给一次：同一角色在整段里必须是同一副嗓子（跨场景一致性的文本侧抓手）。"""
+def test_timbre_anchor_covers_speakers_once_not_the_whole_group(cfg):
+    """音色锚按**整组给一次**，且只覆盖开口的人。
+
+    两处都是实测出来的形状：
+    - 每个分镜重抄一遍音色 → 同一角色在一段里被描述成几副嗓子；
+    - 给不出台词的人写一句"的声音：…"（实测 run_20261105_105642 scene_1p3：只发了
+      3 段 `音频N`，文字锚却写了 4 个人的声音）→ 模型以为还有第四副嗓子要对。
+    """
     script = _two_shot_script()
     g = _group(script)
     p = scene_prompt(cfg, g, script, _char_map())
-    assert "唐僧的声音：" in p and "整段视频中音色不变" in p
+    assert "唐僧的声音：" in p and "女儿国国王的声音：" in p
+    assert "整段视频中音色不变" in p
+    assert p.count("的声音：") == 2, "音色锚整段只给一次，不随分镜重复"
+
+    # 只入画不说话的人：有脸（立绘），但没有声音可对 → 不写音色锚
+    script2 = _script(
+        [
+            _scene(
+                "scene_1",
+                "街道",
+                "日",
+                [
+                    _shot("shot_1_1", 4.0, dialogue="圣僧何不留下", chars=["queen"]),
+                    _shot("shot_1_2", 4.0, chars=["sanzang"]),  # 唐僧这一镜在场，但不开口
+                ],
+            ),
+        ]
+    )
+    g2 = _group(script2)
+    p2 = scene_prompt(cfg, g2, script2, _char_map())
+    assert "唐僧的声音" not in p2, p2
+    assert "女儿国国王的声音：" in p2
 
 
 # ─────────────────────── 参考素材编号 ───────────────────────
@@ -148,16 +175,39 @@ def test_first_last_mode_never_mentions_reference_assets(cfg):
 
 # ─────────────────────── 负向清单与防字幕 ───────────────────────
 def test_negative_prompt_is_folded_into_the_text(cfg):
-    """wan3.0 的 parameters 里**没有** negative_prompt：按参数发会被静默丢弃。"""
+    """wan3.0 的 parameters 里**没有** negative_prompt：按参数发会被静默丢弃。
+
+    用户那条清单排在最前（他的措辞优先），后面必须还跟着两条**结构级**负向 ——
+    它们防的是本管线自己的形状带来的失真，不能因为谁把 `negative_prompt` 清空就失效。
+    """
+    from fastvideo4.core.prompts import NO_EXTRA_CUTS, NO_UNSPECITED_PEOPLE
+
     cfg.negative_prompt = "卡通, 模糊, 多余的手指"
     script = _two_shot_script()
-    p = scene_prompt(cfg, _group(script), script, _char_map())
-    assert "【负向】卡通, 模糊, 多余的手指。" in p
+    g = _group(script)
+    p = scene_prompt(cfg, g, script, _char_map(), plan_references(g, speakers=("queen",)))
+    assert "【负向】卡通, 模糊, 多余的手指，" in p, p[-400:]
+    assert NO_UNSPECITED_PEOPLE in p, "多发的脸参考 → 凭空走进画面的人"
+    assert NO_EXTRA_CUTS in p, "模型自插剪辑点 → m7 按 windows 烧的字幕错位"
+
+
+def test_structural_negatives_survive_an_empty_config(cfg):
+    """配置里清空了负向清单，两条结构级负向也必须在（它们不来自用户偏好）。"""
+    from fastvideo4.core.prompts import NO_EXTRA_CUTS
+
+    cfg.negative_prompt = ""
+    script = _two_shot_script()
+    g = _group(script)
+    p = scene_prompt(cfg, g, script, _char_map(), plan_references(g, speakers=("queen",)))
+    assert NO_EXTRA_CUTS in p
+    # 首尾帧形态收不到参考素材，因此那一条不提"未被【参考素材】点名的角色"
+    p2 = scene_prompt(cfg, g, script, _char_map(), None)
+    assert NO_EXTRA_CUTS in p2 and "参考素材" not in p2, p2[-300:]
 
 
 def test_no_onscreen_text_declaration_is_always_present(cfg):
     """模型自己画的字幕会与 m7 烧的那条叠成两层（这条 bug 修过两次）。"""
-    from fastvideo.core.prompts import NO_ONSCREEN_TEXT
+    from fastvideo4.core.prompts import NO_ONSCREEN_TEXT
 
     script = _two_shot_script()
     p = scene_prompt(cfg, _group(script), script, _char_map())
@@ -166,7 +216,7 @@ def test_no_onscreen_text_declaration_is_always_present(cfg):
 
 def test_transition_word_comes_from_the_previous_shot(cfg):
     """转场词取自上一个镜头的 transition_out（它描述的是"怎么切到下一镜"）。"""
-    from fastvideo.core.schema import TransitionType
+    from fastvideo4.core.schema import TransitionType
 
     script = _script(
         [
@@ -234,6 +284,178 @@ def test_appearance_anchor_appears_once_not_per_shot(cfg):
     assert "画面中人物：唐僧" in p or "画面中人物：女儿国国王、唐僧" in p
 
 
+def test_redraw_instruction_never_reaches_the_video_prompt(cfg):
+    """角色卡「外貌」整栏被当成定妆照的重绘指令时，那句话绝不能进视频提示词。
+
+    实测事故（run_20261105_105642）：7 个角色的 appearance 全是
+    "去掉图片中右下方的文字水印，保持角色外貌和服饰不变，纯白色背景" ——
+    那是人对一张**已有图**说的话。wan3.0 照着"纯白色背景"就给角色配一块白布景，
+    而且一个角色一次、每段重复 2-4 遍。
+    判据与修法见 `core.prompts.visual_anchor`：按分句剔指令，剩多少描述用多少。
+    """
+    from fastvideo4.core.prompts import visual_anchor
+
+    script = _two_shot_script()
+    cmap = _char_map()
+    cmap["queen"].appearance = "去掉图片中右下方的文字水印，保持角色外貌和服饰不变，纯白色背景"
+    cmap["sanzang"].appearance = "白衣僧人青年，去掉背景的树木"
+    p = scene_prompt(cfg, _group(script), script, cmap)
+    for bad in ("纯白色背景", "去掉图片中右下方", "保持角色外貌和服饰不变"):
+        assert bad not in p, bad
+    assert "白衣僧人青年" in p, "混合栏里的描述部分必须保住（这是文本侧唯一的锁脸抓手）"
+    assert "女儿国国王" in p, "整栏都是指令时仍然要点名，只是不描述"
+    # 判据本身：描述与指令混排时只剔指令分句
+    assert visual_anchor("红衣少女，去掉耳环") == "红衣少女"
+    assert visual_anchor("去掉水印，纯白色背景") == ""
+    assert visual_anchor("黑帽灰袍") == "黑帽灰袍", "纯描述整栏不该被动过"
+
+
+def test_redraw_instruction_is_out_of_every_other_chain_too(cfg):
+    """同一条剥离判据必须覆盖另外三条链路，否则"外貌"这栏在四种产物里有四种含义。
+
+    m4_scene 之外还有：m6 的口型链（C 链，发不出参考图，文字锚是**唯一**抓手）、
+    m4_shots 的 r2v 链、m3 的首帧元提示词。各剥各的必然分叉 —— 那是本项目反复出现的
+    根因，所以判据放在 `core.prompts.visual_anchor` 一处。
+    """
+    from fastvideo4.modules.m3_storyboard import _shot_prompt
+    from fastvideo4.modules.m4_shots import _r2v_prompt
+    from fastvideo4.modules.m6_talk import _scripted_prompt
+
+    script = _script(
+        [
+            _scene(
+                "scene_1",
+                "街道",
+                "日",
+                [
+                    _shot("shot_1_1", 4.0, dialogue="圣僧何不留下", chars=["queen", "sanzang"]),
+                ],
+            )
+        ]
+    )
+    shot = script.all_shots()[0]
+    cmap = _char_map()
+    for ch in cmap.values():
+        ch.appearance = "去掉图片中右下方的文字水印，保持角色外貌和服饰不变，纯白色背景"
+    bad = ("纯白色背景", "去掉图片中右下方", "保持角色外貌和服饰不变")
+
+    m6 = _scripted_prompt(cfg, shot, cmap)
+    r2v = _r2v_prompt(cfg, script, shot, cmap)
+    m3 = _shot_prompt(cfg, script, script.scenes[0], shot, cmap, {}, ["queen", "sanzang"])
+    for name, text in (("m6/C链", m6), ("m4_shots/r2v", r2v), ("m3/首帧", m3)):
+        for s in bad:
+            assert s not in text, (name, s)
+        assert "女儿国国王" in text and "唐僧" in text, name
+    # C 链没有参考图，剥空后仍要留下人名 + 首帧锚（不能整段不写人）
+    assert "画面中人物：女儿国国王；唐僧" in m6, m6
+
+
+def test_single_shot_group_declares_one_continuous_take(cfg):
+    """一组只有一个镜头时写官方原话「生成单镜头 / 一镜到底」。
+
+    不写这句，模型会自己决定要不要切；而 m7 的字幕是按 `windows` 里**这一个**镜头的
+    时间窗烧的，它一切镜，画与字就必然错位。
+    """
+    script = _script(
+        [
+            _scene(
+                "scene_1",
+                "街道",
+                "日",
+                [
+                    _shot("shot_1_1", 11.0, dialogue="徒儿们，我们的新取经之路开始了"),
+                ],
+            )
+        ]
+    )
+    p = scene_prompt(cfg, _group(script), script, _char_map())
+    assert "生成单镜头" in p and "一镜到底" in p, p[:400]
+    assert "连贯叙事" not in p, "单镜头组不该再宣称「由下列分镜首尾相接」"
+
+
+def test_long_shot_declares_no_extra_cut(cfg):
+    """超过官方建议（每段 2–5 秒）的分镜必须显式声明"同一个连续镜头"。
+
+    台词长的镜头由语音预算抬到 8-11 秒（实测 run_20261105_105642 scene_1p5 是 11 秒），
+    这种长度写在多镜头提示词里，模型的默认行为就是"这么长一定得换机位"。
+    """
+    script = _script(
+        [
+            _scene(
+                "scene_1",
+                "街道",
+                "日",
+                [
+                    _shot("shot_1_1", 4.0, dialogue="甲说"),
+                    _shot("shot_1_2", 11.0, dialogue="乙说很长一段话"),
+                ],
+            )
+        ]
+    )
+    p = scene_prompt(cfg, _group(script), script, _char_map())
+    assert "同一个连续镜头" in p and "不要在中途换机位或插入新镜头" in p
+    assert "第2个镜头[4-15秒]" in p, p
+    # 短的（4 秒）那句不许被误标
+    assert p.count("同一个连续镜头") == 1, p
+
+
+def test_lip_sync_and_no_dialogue_use_the_official_keywords(cfg):
+    """官方给的是可命中的关键词：`口型同步 / Lip sync.`、`无台词 / No dialogue.`。
+
+    散文描述（"口型与台词严格同步"）语义没错，但把这句话埋在长段落里等于没说；
+    不写"无台词"那句，模型会自己决定要不要给空镜配旁白 —— 而 m7 的字幕里没有那句。
+    """
+    with_lines = _two_shot_script()
+    p = scene_prompt(cfg, _group(with_lines), with_lines, _char_map())
+    assert "口型同步" in p and "Lip sync" in p, p
+
+    no_lines = _script(
+        [
+            _scene(
+                "scene_1",
+                "街道",
+                "日",
+                [
+                    _shot("shot_1_1", 4.0),
+                    _shot("shot_1_2", 4.0),
+                ],
+            )
+        ]
+    )
+    p2 = scene_prompt(cfg, _group(no_lines), no_lines, _char_map())
+    assert "无台词" in p2 and "No dialogue" in p2, p2
+    assert "也不要加旁白" in p2
+
+
+def test_every_on_screen_person_is_named_in_the_shot(cfg):
+    """分镜里点名不许截断：以前只写前 4 个人，第 5 个人的立绘却照样发在 `图N` 里。
+
+    一张没被指派过位置的脸参考 = 模型自己安排他走进画面（官方"不要多余人物"）。
+    """
+    from fastvideo4.core.schema import Character
+
+    script = _script(
+        [
+            _scene(
+                "scene_1",
+                "街道",
+                "日",
+                [
+                    _shot("shot_1_1", 4.0, chars=["c1", "c2", "c3", "c4", "c5", "c6"]),
+                ],
+            )
+        ]
+    )
+    cmap = {
+        f"c{i}": Character(
+            character_id=f"c{i}", name=f"路人{i}", appearance="", gender="male", age_band="adult"
+        )
+        for i in range(1, 7)
+    }
+    p = scene_prompt(cfg, _group(script), script, cmap)
+    assert "画面中人物：路人1、路人2、路人3、路人4、路人5、路人6" in p, p
+
+
 def test_no_doubled_sentence_endings(cfg):
     """剧本 action 已带句号时不能再补一个（"。。"不报错，只白吃 token 权重）。"""
     script = _script(
@@ -269,8 +491,8 @@ class _SceneLike:
         self.seen: list[dict] = []
 
     async def submit(self, dest, image=None, audio=None, video=None, **params):
-        from fastvideo.providers.fake import make_placeholder_image
-        from fastvideo.utils.ffmpeg import image_to_video
+        from fastvideo4.providers.fake import make_placeholder_image
+        from fastvideo4.utils.ffmpeg import image_to_video
 
         self.seen.append({"image": image, **params})
         refs = params.get("references") or []
@@ -282,8 +504,8 @@ class _SceneLike:
         return "job-1"
 
     async def poll(self, job_id):
-        from fastvideo.core.schema import JobStatus
-        from fastvideo.providers.base import VideoJobStatus
+        from fastvideo4.core.schema import JobStatus
+        from fastvideo4.providers.base import VideoJobStatus
 
         return VideoJobStatus(status=JobStatus.SUCCEEDED, output_uri="x", usage={"duration": 8})
 
@@ -292,8 +514,8 @@ async def test_generate_scene_clips_sends_references_in_prompt_order(
     cfg, storage, ledger, tmp_path
 ):
     """media 数组顺序必须与提示词里的 图N/音频N 逐位对应 —— 错位不报错，只会锁错脸。"""
-    from fastvideo.core.schema import Asset
-    from fastvideo.modules.m4_scene import generate_scene_clips
+    from fastvideo4.core.schema import Asset
+    from fastvideo4.modules.m4_scene import generate_scene_clips
 
     script = _two_shot_script()
     assets = {}
@@ -313,11 +535,11 @@ async def test_generate_scene_clips_sends_references_in_prompt_order(
         asset_id="scene_scene_1", kind="scene", owner_id="scene_1", uri=str(sp)
     )
 
-    from fastvideo.core.jobs import JobStore
+    from fastvideo4.core.jobs import JobStore
 
     jobs = JobStore("sqlite:///:memory:")
     got = await generate_scene_clips(
-        cfg, _SceneLike(), script, assets, storage, ledger, jobs, lines=[], frames={}
+        cfg, _SceneLike(), script, assets, storage, ledger, jobs, frames={}
     )
     assert got, "应产出场景片段"
     # 桩在函数内新建，素材顺序从落盘的映射文件核对（它就是提示词编号的依据）

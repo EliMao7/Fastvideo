@@ -22,12 +22,18 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo.app.api as api_mod
-from fastvideo.core.draft_norm import flat, labels_of, normalize_draft, spoken_lines
-from fastvideo.core.schema import BaseInfo, Script
-from fastvideo.core.script_text import parse_script_text, render_script_text
-from fastvideo.core.storage import RunStorage
-from fastvideo.providers.fake import fake_script
+import fastvideo4.app.api as api_mod
+from fastvideo4.core.draft_norm import (
+    flat,
+    labels_of,
+    normalize_draft,
+    quoted_spans,
+    spoken_lines,
+)
+from fastvideo4.core.schema import BaseInfo, Script
+from fastvideo4.core.script_text import parse_script_text, render_script_text
+from fastvideo4.core.storage import RunStorage
+from fastvideo4.providers.fake import fake_script
 
 RUN = "run_20260101_000077"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -47,7 +53,7 @@ def client(outdir, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_lock(outdir):
-    from fastvideo.core import tasklock
+    from fastvideo4.core import tasklock
 
     tasklock.release(outdir)
     yield
@@ -60,8 +66,8 @@ def _never_touch_network(monkeypatch):
     `run_meta.fake=true` 的 run 走的是假模式（`_cfg_for_run` 现在会恢复这个标记），
     这里再兜一层：真有代码绕过标记，也只是拿到一个 fake provider，不会烧钱。
     """
-    from fastvideo.core.config import AppConfig
-    from fastvideo.providers import factory
+    from fastvideo4.core.config import AppConfig
+    from fastvideo4.providers import factory
 
     real = factory.make_provider
 
@@ -255,7 +261,7 @@ def _stub_formatter(monkeypatch, outdir, reply: str, sink: list[str]):
     两条都要：`run_meta.fake=false`（否则 `_cfg_for_run` 恢复假模式，端点根本不建 provider）
     与 `factory.make_provider` 换成替身（否则测试会拿 .env 里的真 key 打付费接口）。
     """
-    from fastvideo.providers import factory
+    from fastvideo4.providers import factory
 
     meta_path = outdir / RUN / "run_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -336,3 +342,181 @@ def test_deterministic_layer_is_enough_for_real_drafts(client, run, monkeypatch)
         r = client.put(f"/api/runs/{RUN}/script/text", json={"text": _fixture(name)})
         assert r.status_code == 200, (name, r.text)
     assert not any(FORMATTER_MARK in c for c in called), "确定性整理层没理由让模型插手"
+
+
+# ───────────── 散文/大纲稿导入：假阳性修复 + 三档逐字校验 ─────────────
+#: 形状取自 2026-11-05 的真实失败：散文小标题（核心设定/第1集/场景/人物/剧情/反转）被旧判据
+#: 当成台词，模型把它们正确归进 概要/场标题/角色表 之后，校验必然报"丢了 5 句台词"，于是任何
+#: 散文稿都导入不了 —— 而用户看到的报错是"第 1 行字段「核心设定」不在可识别位置"，指错了方向。
+_PROSE_OUTLINE = """核心设定：取经结束一千年后，天庭裁员，师徒四人法力尽失，下凡再就业。
+第1集：天庭裁员，下凡渡劫
+场景：凌霄宝殿（现代办公室风）
+人物：唐僧、孙悟空
+剧情：
+唐僧（整理袈裟，淡定地）：“徒儿们，莫慌。”
+孙悟空：呆子，就知道吃！
+玉帝（老板）看着财报，愁眉苦脸：“香火钱连年下跌！”
+反转：师徒四人走进人才市场。
+"""
+
+#: 模型把上面那份整理成标准稿：散文归位到 概要/场标题/角色表，两句台词逐字保留成台词行
+_OUTLINE_REFORCED = """《天庭裁员》 · 都市轻喜剧 · 30s · 9:16
+
+# 角色
+c_1 唐僧 · male · adult
+  外貌: 身着袈裟
+c_2 孙悟空 · male · adult
+  外貌:
+c_3 玉帝 · male · adult
+  外貌:
+
+## scene_1 · 凌霄宝殿（现代办公室风） · 日
+标题: 天庭裁员，下凡渡劫
+概要: 取经结束一千年后，天庭裁员，师徒四人法力尽失，下凡再就业。
+
+### shot_1_1 对白 4s · 切
+在场: c_1, c_2, c_3
+画面: 师徒四人走进人才市场。
+  c_1（neutral）: 徒儿们，莫慌。
+  c_2（neutral）: 呆子，就知道吃！
+  c_3（neutral）: 香火钱连年下跌！
+"""
+
+
+def test_spoken_lines_strict_skips_prose_labels():
+    """散文小标题不是台词：硬判据里排除，宽松档里仍留着（软提醒用）。"""
+    strict = spoken_lines(_PROSE_OUTLINE)
+    loose = spoken_lines(_PROSE_OUTLINE, strict=False)
+    assert any("呆子，就知道吃！" in x for x in strict), strict  # 真台词必须守住
+    assert not any("取经结束一千年后" in x for x in strict), strict  # 「核心设定：」不是台词
+    assert not any("天庭裁员，下凡渡劫" in x for x in strict), strict  # 「第1集：」不是台词
+    assert any("取经结束一千年后" in x for x in loose), loose  # 宽松档仍盯着它别整段消失
+
+
+def test_quoted_spans_skips_onscreen_text():
+    """画面里的字（写着/招牌/字幕）不算台词 —— 排版器被要求删掉它们，不能反过来判它违规。"""
+    assert quoted_spans("他说：“走吧。”") == ["走吧。"]
+    assert quoted_spans("墙上写着「天庭集团」四个字。") == []
+    assert quoted_spans("字幕：三年后") == []
+
+
+def test_prose_outline_imports_after_reformat(client, outdir, monkeypatch):
+    """整条链：散文稿 → 确定性层读不出 → 模型整理 → 三档校验全过 → 落盘成功。"""
+    called: list[str] = []
+    _mk_run(outdir, RUN, with_script=False)
+    _stub_formatter(monkeypatch, outdir, _OUTLINE_REFORCED, called)
+    r = client.post(f"/api/runs/{RUN}/script/import", json={"text": _PROSE_OUTLINE})
+    assert r.status_code == 200, r.text
+    assert any(FORMATTER_MARK in c for c in called), "散文稿应当走到模型整理那一层"
+    script = _saved(outdir)
+    spoken = [d.text for sh in script.all_shots() for d in sh.dialogues]
+    assert "徒儿们，莫慌。" in spoken, spoken  # 引号里的散文台词逐字成为台词行
+    assert "呆子，就知道吃！" in spoken, spoken
+    assert any("取经结束一千年后" in (sc.summary or "") for sc in script.scenes), "设定该并进概要"
+    # 提示词里必须写着"小标题不是台词"和"外貌可以留空"，否则模型只能猜
+    fmt = [c for c in called if FORMATTER_MARK in c][0]
+    # 钉住两条现在时口径：小标题不当台词；外貌**先提炼**（而不是像以前那样直接留空，
+    # 留空就是让画师凭空乱画 —— 2026-11-05 实测导入后 7 个角色外貌全空）
+    assert "不是台词" in fmt and "提炼可见特征" in fmt and "不要写「未知」" in fmt, fmt[-400:]
+
+
+def test_strict_dialogue_loss_is_named(client, outdir, monkeypatch):
+    """硬档：模型改写了「名字（情绪）：台词」形状的台词 → 拒绝，并点名是哪句。
+
+    真原因必须排在最前：只回原稿的格式问题时，用户读到的是"字段不在可识别位置"，
+    而真相是"模型整理那一版删了你的台词，我们不敢存"（2026-11-05 实测就是被这样带偏的）。
+    """
+    called: list[str] = []
+    _mk_run(outdir, RUN, with_script=False)
+    lossy = _OUTLINE_REFORCED.replace("  c_1（neutral）: 徒儿们，莫慌。\n", "")
+    _stub_formatter(monkeypatch, outdir, lossy, called)
+    r = client.post(f"/api/runs/{RUN}/script/import", json={"text": _PROSE_OUTLINE})
+    assert r.status_code == 422, r.text
+    detail = json.dumps(r.json(), ensure_ascii=False)
+    assert "徒儿们，莫慌" in detail, detail
+    assert "丢了 1 句台词" in detail, detail
+    assert detail.index("模型整理了一版") < detail.index("不在可识别位置"), detail[:300]
+    assert not (outdir / RUN / "script.json").exists(), "被拒的整理结果不能落盘"
+
+
+def test_quote_only_dialogue_loss_is_named(client, outdir, monkeypatch):
+    """引号档：散文里的台词（冒号不紧跟名字，形状判据抓不到）删了同样拒绝。"""
+    called: list[str] = []
+    _mk_run(outdir, RUN, with_script=False)
+    assert "香火钱" not in "".join(spoken_lines(_PROSE_OUTLINE)), (
+        "这行本就不该被硬档抓到，否则测不到引号档"
+    )
+    lossy = _OUTLINE_REFORCED.replace("  c_3（neutral）: 香火钱连年下跌！\n", "")
+    _stub_formatter(monkeypatch, outdir, lossy, called)
+    r = client.post(f"/api/runs/{RUN}/script/import", json={"text": _PROSE_OUTLINE})
+    assert r.status_code == 422, r.text
+    detail = json.dumps(r.json(), ensure_ascii=False)
+    assert "香火钱连年下跌" in detail, detail
+    assert "引号" in detail, detail
+
+
+def test_relocated_content_warns_but_does_not_block(client, outdir, monkeypatch):
+    """模型把「核心设定」整段删了（它不是台词）→ 保存照过，但必须提醒人核对。"""
+    called: list[str] = []
+    _mk_run(outdir, RUN, with_script=False)
+    trimmed = _OUTLINE_REFORCED.replace(
+        "概要: 取经结束一千年后，天庭裁员，师徒四人法力尽失，下凡再就业。",
+        "概要: 师徒四人下凡。",
+    )
+    _stub_formatter(monkeypatch, outdir, trimmed, called)
+    r = client.post(f"/api/runs/{RUN}/script/import", json={"text": _PROSE_OUTLINE})
+    assert r.status_code == 200, r.text
+    notes = "".join(r.json().get("notes") or [])
+    assert "没出现在结果里" in notes, notes
+    assert "莫慌" not in notes, "台词一句没丢，不该拿台词吓人"
+
+
+def test_import_fills_missing_appearances_and_says_so(client, outdir, monkeypatch):
+    """导入的稿子只有名字没外貌 → 落盘前补一次，并且**明说**补了（不是悄悄改用户的东西）。
+
+    钉三件事：① 一次调用补完所有空角色（不是逐角色各花一次钱）；② 已有外貌的角色原样不动
+    （改它就是换那个角色的脸，会连带作废定妆照与全部首帧）；③ 补写动作出现在 notes 里。
+    """
+    from fastvideo4.providers import factory
+
+    called: list[str] = []
+    _mk_run(outdir, RUN, with_script=False)
+    meta_path = outdir / RUN / "run_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["fake"] = False
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    class _Two:
+        """同一个替身回答两种提问：排版规范化 与 选角指导（外貌补写）。"""
+
+        name = "two"
+        model = "two-1"
+        last_usage: dict = {}
+
+        async def chat(self, messages, json_schema=None, **kw):
+            prompt = messages[-1]["content"]
+            called.append(prompt)
+            if "排版规范化器" in prompt:
+                return _OUTLINE_REFORCED
+            if "选角指导" in prompt:
+                return (
+                    '{"characters": ['
+                    '{"character_id": "c_2", "appearance": "男，青年，瘦高，黑色短发，白衬衫灰西裤，工牌"},'
+                    '{"character_id": "c_3", "appearance": "男，中老年，富态，谢顶，黑西装金领带，袖扣"}]}'
+                )
+            return "{}"
+
+    monkeypatch.setattr(factory, "make_provider", lambda cap, cfg: _Two())
+    r = client.post(f"/api/runs/{RUN}/script/import", json={"text": _PROSE_OUTLINE})
+    assert r.status_code == 200, r.text
+
+    script = _saved(outdir)
+    by = {c.character_id: c.appearance for c in script.characters}
+    assert by["c_1"] == "身着袈裟", by  # 稿子里写过的，一个字符都不许被覆盖
+    assert by["c_2"].startswith("男，青年"), by
+    assert by["c_3"].startswith("男，中老年"), by
+    assert sum("选角指导" in c for c in called) == 1, "补写应当只花一次调用"
+    assert "香火钱连年下跌" in [c for c in called if "选角指导" in c][0], (
+        "提问要带上该角色的台词作线索，否则模型只能凭空编脸"
+    )
+    assert "补写外貌" in "".join(r.json().get("notes") or []), r.json().get("notes")

@@ -1,4 +1,4 @@
-# FastVideo 技术设计文档（TDD）
+# FastVideo4 技术设计文档（TDD）
 
 | 项 | 内容 |
 |---|---|
@@ -37,7 +37,7 @@
 | 数据契约 | Pydantic v2 + pydantic-settings | 类型安全 + 配置管理一体 |
 | 异步 | asyncio + httpx | 视频/图像 API 均为异步任务，天然适配 |
 | 数据库 | 默认 SQLite（零配置）；进阶 PostgreSQL 16（Docker Compose 一键） | 教学零门槛 / 生产可并发，两档配置 |
-| 本地 CPU 组件 | ultralytics（YOLOv8n-seg）+ rembg + FFmpeg | 自研的双人同屏能力（人物分割 + 前景抠图） |
+| 本地 CPU 组件 | ultralytics（YOLOv8n-seg）+ rembg + FFmpeg | 继承 FastVideo2 的双人同屏能力 |
 | 界面 | Typer CLI + Streamlit Web | CLI 服务教学脚本化，Web 服务可视化 |
 | 质量 | pytest + ruff + mypy + GitHub Actions | 每模块独立 CI 自检 |
 
@@ -101,14 +101,14 @@ topic ─→ Script(JSON) ─→ AssetRegistry(角色/场景图)
 ```bash
 # ── 步骤 1：创建 conda 虚拟环境（Python 3.11）─────────────
 conda env create -f environment.yaml        # 或手动:
-# conda create -n fastvideo python=3.11 -y
-conda activate fastvideo
+# conda create -n fastvideo3 python=3.11 -y
+conda activate fastvideo3
 
 # ── 步骤 2：安装 Python 依赖 ─────────────────────────────
 # ⚠ 先装 CPU 版 PyTorch（仅 YOLO 本地推理用），否则会默认拉 2.5GB+ 的 CUDA 版:
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
-pip install -e .                            # 以可编辑模式安装本项目, 获得 fastvideo CLI
+pip install -e .                            # 以可编辑模式安装本项目, 获得 fastvideo4 CLI
 
 # ── 步骤 3：安装 FFmpeg ──────────────────────────────────
 # Windows:  winget install --id Gyan.FFmpeg        (或 conda install -c conda-forge ffmpeg)
@@ -120,17 +120,17 @@ ffmpeg -version                             # 自检: 需 >= 6.0
 cp .env.example .env                        # 然后填入真实 KEY (见 §10)
 
 # ── 步骤 5：本地小模型下载（CPU 组件）────────────────────
-python -m fastvideo.utils.fetch_models     # 下载 yolov8n-seg.pt (~6MB) 到 models/
+python -m fastvideo4.utils.fetch_models     # 下载 yolov8n-seg.pt (~6MB) 到 models/
 
 # ── 步骤 6（可选·进阶）：数据库 ──────────────────────────
 docker compose up -d                        # 一键拉起 PostgreSQL 16
-fastvideo doctor                           # 环境自检: 依赖/ffmpeg/KEY/DB 全项体检
+fastvideo4 doctor                           # 环境自检: 依赖/ffmpeg/KEY/DB 全项体检
 ```
 
 ### 3.3 `environment.yaml`（conda 环境定义）
 
 ```yaml
-name: fastvideo
+name: fastvideo3
 channels: [conda-forge, defaults]
 dependencies:
   - python=3.11
@@ -173,7 +173,7 @@ services:
     image: postgres:16-alpine          # 官方镜像, 拉取即用
     container_name: fv3-postgres
     environment:
-      POSTGRES_DB: ${FV3_PG_DB:-fastvideo}
+      POSTGRES_DB: ${FV3_PG_DB:-fastvideo4}
       POSTGRES_USER: ${FV3_PG_USER:-fv3}
       POSTGRES_PASSWORD: ${FV3_PG_PASSWORD:-fv3_change_me}
     ports: ["5432:5432"]
@@ -186,7 +186,7 @@ services:
     image: dpage/pgadmin4:latest
     profiles: ["tools"]                 # docker compose --profile tools up -d 才启动
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@fastvideo.local
+      PGADMIN_DEFAULT_EMAIL: admin@fastvideo4.local
       PGADMIN_DEFAULT_PASSWORD: ${FV3_PGADMIN_PASSWORD:-admin}
     ports: ["5050:80"]
     depends_on: [postgres]
@@ -198,7 +198,7 @@ volumes:
 - 应用侧通过配置切换：`config.profile: edu-sqlite | prod-postgres`，JobStore 的 `db_url` 据此选择 SQLite 或 PostgreSQL，**业务代码零感知**。
 - 无 Docker 的学生永远不需要碰这一节——这是教学设计，不是妥协。
 
-### 3.6 环境自检 `fastvideo doctor`
+### 3.6 环境自检 `fastvideo4 doctor`
 
 逐项检查并输出表格：conda/Python 版本 → 依赖可导入 → `ffmpeg -version` → `.env` KEY 存在性（不打印明文）→ 各 API `health_check`（可选）→ 数据库连通 → `models/yolov8n-seg.pt` 就位。任一失败给出修复指引。
 
@@ -362,7 +362,7 @@ output/<run_id>/
 > **2026-10-13 变更（重新引入，附约束）**：场景级生成把流程变成了**带人审回边的图**——
 > `script → assets(角色图‖场景图) → scene_videos → compose → final_gate →（点名重出则回到 scene_videos）`。
 > 上一版图路径被删的理由仍然成立，所以这次重新引入只允许一条铁律：
-> **`fastvideo/graph/` 里的节点是薄适配器，只调用 `core/stages.py` 与 `app/cli.py::_run_step`，
+> **`fastvideo4/graph/` 里的节点是薄适配器，只调用 `core/stages.py` 与 `app/cli.py::_run_step`，
 > 不复制任何业务判据。** 顺序/并行/中断/恢复归图，判据归那一份执行器。
 >
 > 分工因此是明确的：自动重做 ≤2 轮的实现**只在 `compose` 一处**（图上不 duplicated 一个自动环），
@@ -474,7 +474,7 @@ graph TD
 
 ## 6. 模块详细设计
 
-> 每个模块：单一职责、独立可运行（`fastvideo stage <name>`）、接口先行、Fake 可替换。接口签名为设计稿，实现阶段细化。
+> 每个模块：单一职责、独立可运行（`fastvideo4 stage <name>`）、接口先行、Fake 可替换。接口签名为设计稿，实现阶段细化。
 
 ### 6.0 基础层 `core/`
 
@@ -524,9 +524,9 @@ class VLMProvider(Provider):      # 视觉评审
 | m2 | `m2_assets` | Script → AssetRegistry | T2I | 单资产重试 ≤2，失败阻断（资产是后续锚点） |
 | m3 | `m3_storyboard` | Script+Assets → 首帧集 | T2I | 单镜头重试 ≤2，超限标记人工 |
 | m4 | `m4_shots` | 首帧+提示词 → 片段（**仅动作/风景镜头；对话镜头在 v2v_overlay/audio_overlay 模式才进入**） | I2V | 并行提交；轮询超时 30min；失败重试 ≤2 |
-| m5 | `m5_audio` | 台词 → wavs + 时长对齐表 | TTS | 重试 ≤2；**时长对齐：音频超镜头时长先 ≤1.2× 提速，仍超则交 m7 补静帧** |
+| m5 | `m5_audio` | 台词 → wavs + 时长对齐表 | TTS | 重试 ≤2；**时长对齐：音频超镜头时长先 ≤1.2× 提速，仍超则交 m7 补静帧**。2026-11-25 起它**不再决定成片音轨**（`voice_source` 换轨链已删）：只有没被场景片段覆盖的镜头才用它当对白，其余镜头声音来自 wan3.0 |
 | m6 | `m6_talk` | **默认模式（s2v_direct）**：对话镜头首帧+音频 → 说话片段（S2V 直出，不依赖 m4 产物）；双人对话每角色各生成一条说话视频后合成同屏 | Talk + YOLO/rembg | S2V 失败 → 降级 audio_overlay（I2V+音频直叠）保交付 |
-| m7 | `m7_edit` | 全部片段+音轨 → final.mp4 | FFmpeg | **先做规格统一：全部片段归一化分辨率/帧率/像素格式（I2V 与 S2V 来源混杂）**；转场参数错误回退硬切；合成失败阻断；SRT 字幕时间轴由 m5 时长对齐表导出 |
+| m7 | `m7_edit` | 全部片段+音轨 → final.mp4 | FFmpeg | **先做规格统一：全部片段归一化分辨率/帧率/像素格式（I2V 与 S2V 来源混杂）**；转场参数错误回退硬切；合成失败阻断；**SRT 字幕的文本与条数取自剧本台词**（`shot.dialogues`，2026-11-25 起），m5 时长只用于"该镜头的音轨就是我们的 TTS"那一支 |
 | m8 | `m8_review` | 各阶段产物 → ReviewResult | LLM+VLM | 评审自身失败 → 放行并告警（评审不是硬门槛） |
 
 **双人同屏合成流程（m6 内，纯 CPU）**：
@@ -544,11 +544,12 @@ talkB.mp4 ─┘  + rembg 抠图前景  ──┘
 | `core/stages.py` | 阶段执行器：`stage_script/assets/storyboard/shots/audio/talk/edit/metrics/review` 的**唯一装配入口**（vlm/text/fallback/r2v/assets 一个都不能少）+ `StageContext`/`build_context` + `clear_shot_products`/`collect_shot_products` |
 | `core/script_text.py` | 剧本稿 ⇄ `Script` 的可读文本层（本地确定性解析，带行号报错） |
 | `core/scriptio.py` | 剧本落盘的单一事务：备份 → 版本+1 → 转场补齐 → 血缘作废 → 刷新外貌卡 |
+| `core/voiceref.py` | 角色语音 → 音色参考样本：以**用户录音为唯一来源**（`audio/voice_{cid}.wav` → 清洗 → `audio/_voiceref_{cid}.wav`），按官方预算分长度（≤5 段、总 ≤15 秒、每人 `min(7, 14.5/n)`）、取语音最密窗口、太短不发；没录音的角色**不发样本**（音色交给模型）。来源变了作废下游，只是规则变了重切不作废 |
 | `core/tasklock.py` | 全局单任务锁（文件锁 + 心跳 + TTL），所有 spawn 子进程的入口先持锁 |
 
 ### 6.4 接入层 `app/`
 
-- `app/api.py`（FastAPI）：建任务 / `/steps` / `/step` / 剧本 CRUD（JSON、剧本稿、按 prompt 重写、删除）/ 上传替换与删除产物 / 定妆照挑选 / 看板与详情 / 任务锁状态；静态托管 `web/dist`
+- `app/api.py`（FastAPI）：建任务 / `/steps` / `/step` / 剧本 CRUD（JSON、剧本稿、按 prompt 重写、删除）/ 上传替换与删除产物 / 定妆照挑选 / **角色语音录入与删除**（`PUT`·`DELETE /api/runs/{run}/characters/{id}/voice`，收原始录音二进制 → `clean_voice` 落样本并回报秒数/峰值/语音占比，削波或占比过低时给出警告）/ 看板与详情 / 任务锁状态；静态托管 `web/dist`
 - `app/cli.py`（Typer）：`new / step / script-regen / stage / consistency / compare-consistency / doctor / cost / ls-runs / serve`
 - `app/streamlit_app.py`（教学观测）：建任务 → 点一步 → 事件时间线 → 产物画廊 → 成本看板
 - `web/`（Vue 3 + Vite）：新建任务、StepBar 步骤条、制作看板（剧本三动作 / 角色图 / 场景图 / 分镜与镜头 / 成片）、事件流与成本
@@ -565,19 +566,21 @@ talkB.mp4 ─┘  + rembg 抠图前景  ──┘
 | VLM 评审 | **百炼** `qwen-vl-max` | `qwen-vl-plus`（低价档） | OpenAI 兼容，同步 |
 | T2I | **百炼** `wan2.6-t2i`（1024²，最大 1440²） | SiliconFlow `FLUX.1-dev`、百炼 `wan2.5-i2i`（参考图编辑） | 异步任务 |
 | I2V | **百炼** `wan2.2-i2v`（480P 教学默认/720P） | `wan2.7-i2v`（高质量）、SiliconFlow Wan2.2、可灵 I2V | 异步任务（`X-DashScope-Async`） |
-| 口型/Talk | **百炼 `wan2.2-s2v` 数字人**（单张图片 + 音频 → 说话/唱歌/表演视频；480P ¥0.5/秒、720P ¥0.9/秒；新账号 100 秒免费额度；并发 1） | `fal-ai/infinitalk`（MeiGen InfiniteTalk，需 FAL_KEY，同输入形态）、百炼 `videoretalk`（视频+音频重对口型，需 `talk_mode=v2v_overlay`） | 异步任务；输入须公网 URL（百炼临时 OSS `utils/dashscope_upload.py`，fal `providers/fal.py`） |
+| 口型/Talk | **百炼 `wan2.2-s2v` 数字人**（单张图片 + 音频 → 说话/唱歌/表演视频；480P ¥0.5/秒、720P ¥0.9/秒；新账号 100 秒免费额度；并发 1） | 百炼 `videoretalk`（视频+音频重对口型，需 `talk_mode=v2v_overlay`）。**已无第三方口型兜底通道**：fal.ai InfiniteTalk 于 2026-11-04 从代码移除（账户 403 锁死 + 口型主通道早已是 wan3.0 场景生成自带），历史实测见 `INTEGRATION.md` | 异步任务；输入须公网 URL（百炼临时 OSS `utils/dashscope_upload.py`） |
 | TTS | **百炼 `cosyvoice-v2`**（三档统一口径，¥2/万字符；音色按性别分桶分配） | 免费 `edge-tts`（未开通/418 时接管，并落降级台账） | 同步；**音色名必须与模型版本配套**（v2 要 `_v2` 后缀） |
+| 音色参考（角色语音） | **没有独立模型**：用户在角色页「按住说话」录的语音 → `core/voiceref.py` 本地清洗 → 作为 wan3.0 的 `input.media[].type=reference_audio` 随视频请求发出 | 无兜底来源：v1 设想的"没录音就从 TTS 母带切一段机造嗓"已于 2026-11-22 整条删除（实测跨场景 grip 很弱，同一份样本两次生成给出 216Hz 与 144Hz） | 本地 FFmpeg，**零 API 成本**；不合规就不发（<0.8 秒 / 超 5 段 / 超总 15 秒）并落降级台账，绝不静默 |
 | BGM | 本地免版权曲库 `assets/bgm/`（零成本） | 扩展期接音乐生成 API | 本地 |
 
-> 说明：① **配音三档统一用 cosyvoice-v2**（edge-tts 只作兜底：它依赖微软在线服务、只有 5 个可用中文音色、没有中文情绪指令）；降级会在 `degradations.json` 与看板留痕，不再静默；② **`talk_mode` 与 talk 路由必须成对**：默认 `s2v_direct` 配只吃"图片+音频"的 `wan2.2-s2v`（对白镜头不再过 I2V，省下那份费用）；`v2v_overlay` 只在路由换成 `videoretalk`/`fal_infinitalk`（能吃视频）时才成立。通道收到不支持的输入会**响亮失败**（`CapabilityMismatchError`）而不是静默丢掉已花钱的运动片段。
+> 说明：① **配音三档统一用 cosyvoice-v2**（edge-tts 只作兜底：它依赖微软在线服务、只有 5 个可用中文音色、没有中文情绪指令）；降级会在 `degradations.json` 与看板留痕，不再静默；② **`talk_mode` 与 talk 路由必须成对**：默认 `s2v_direct` 配只吃"图片+音频"的 `wan2.2-s2v`（对白镜头不再过 I2V，省下那份费用）；`v2v_overlay` 只在路由换成能吃视频的 `videoretalk` 时才成立（曾经的第三方兜底 `fal_infinitalk` 已于 2026-11-04 移除）。通道收到不支持的输入会**响亮失败**（`CapabilityMismatchError`）而不是静默丢掉已花钱的运动片段。
 
 > **KEY 集**：**一把 `DASHSCOPE_API_KEY`** 就够跑通全部生成能力（含对口型 wan2.2-s2v）。
-> `FAL_KEY` 是**可选**的口型兜底通道（fal.ai InfiniteTalk）：主通道挂掉时换它再试一次。
-> 两者都不可用时对白镜头降级为 `audio_overlay` 语义（无口型叠音），并落 `degradations.json`
+> 口型**没有兜底供应商**：fal.ai InfiniteTalk 通道（曾需 `.env` 的 `FAL_KEY`）已于 2026-11-04
+> 整体移除，`FAL_KEY`/`FAL_ACCELERATION` 不再是项目配置项。主通道不可用时对白镜头直接降级为 `audio_overlay` 语义（无口型叠音），并落 `degradations.json`
 > —— 口型覆盖缺口由 `progress.lipsync_coverage()` 判定，high/cinema 直接判不合格、看板红标。
 > **极简模式**：LLM 也切到百炼 `qwen`，则文本/图像/视频/语音/评审**仅需一把** `DASHSCOPE_API_KEY`。
-> **MultiTalk/多人镜头说明**：MeiGen MultiTalk 的后续模型 InfiniteTalk 已可通过 fal API 调用（单人）；
-> 多人各自口型需要 `multi/` 权重 + 每人一条音轨 + 人脸 bbox 绑定，fal 的 `multi-text` 端点
+> **MultiTalk/多人镜头说明**：MeiGen MultiTalk 的后续模型 InfiniteTalk 当年可经 fal API 调用（单人；
+> 该通道已于 2026-11-04 移除，见 `INTEGRATION.md`）；多人各自口型需要 `multi/` 权重 + 每人一条音轨 +
+> 人脸 bbox 绑定，fal 的 `multi-text` 端点当年
 > 尚未 GA（endpointBilling 仍为 0、enterprise_status=pending）→ 双人镜头仍按策略**显式豁免**
 > （`two_person_talk=overlay` + `lipsync_waived.json`），宁可无口型也不给错口型。
 
@@ -607,7 +610,7 @@ poll(job_id)   ──→ {status: pending|running|succeeded|failed, progress, ou
 
 ---
 
-## 8. 本地 CPU 组件
+## 8. 本地 CPU 组件（继承自 FastVideo2）
 
 | 组件 | 模型/工具 | 用途 | 性能要求 |
 |---|---|---|---|
@@ -632,7 +635,7 @@ poll(job_id)   ──→ {status: pending|running|succeeded|failed, progress, ou
 ## 9. 目录结构
 
 ```
-<项目根目录>\
+FastVideo4\
 ├── PRD.md / TDD.md / README.md
 ├── pyproject.toml                 # 打包与工具配置
 ├── requirements.txt / environment.yaml
@@ -646,7 +649,7 @@ poll(job_id)   ──→ {status: pending|running|succeeded|failed, progress, ou
 │   │                              #   （--ablation 在质量档之后叠加；scripts/run_ablation.py 逐臂跑并出对比表）
 ├── prompts/                       # 提示词模板(版本化: scriptwriter.v1.md ...)
 ├── pricing.yaml                   # 各模型单价(成本台账依据)
-├── fastvideo/
+├── fastvideo4/
 │   ├── core/                      # config/schema/storage/cost/jobs + progress/stages/script_text/scriptio/tasklock
 │   ├── providers/                 # base/deepseek/dashscope/siliconflow/kling/edge_tts/fal/fake/factory
 │   ├── modules/                   # m1_scripting ... m8_review + m9_metrics(一致性度量)
@@ -655,7 +658,7 @@ poll(job_id)   ──→ {status: pending|running|succeeded|failed, progress, ou
 ├── tests/                         # 镜像结构; providers/fakes.py 全局复用
 ├── assets/bgm/                    # 免版权音乐
 ├── models/                        # yolov8n-seg.pt(setup 下载)
-└── output/                        # 运行产物 <run_id>/ + fastvideo.db
+└── output/                        # 运行产物 <run_id>/ + fastvideo4.db
 ```
 
 ---
@@ -669,6 +672,9 @@ poll(job_id)   ──→ {status: pending|running|succeeded|failed, progress, ou
 DEEPSEEK_API_KEY=sk-xxxx
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 DASHSCOPE_API_KEY=sk-xxxx
+# 端点与 KEY **成对**更换：这一行是两条通道的共用根（文本 /compatible-mode/v1、
+# 图片视频 /api/v1），换套餐/换业务空间只改它；默认值与派生规则见 core/endpoints.py
+DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com
 # ── 可选供应商 ──
 SILICONFLOW_API_KEY=
 KLING_ACCESS_KEY=
@@ -679,7 +685,7 @@ FV3_BUDGET_LIMIT_CNY=50
 # ── 进阶数据库(prod-postgres 时生效) ──
 FV3_PG_HOST=localhost
 FV3_PG_PORT=5432
-FV3_PG_DB=fastvideo
+FV3_PG_DB=fastvideo4
 FV3_PG_USER=fv3
 FV3_PG_PASSWORD=fv3_change_me
 ```
@@ -691,7 +697,7 @@ providers:
   text:  {default: deepseek, fallback: dashscope_qwen}
   t2i:   {default: dashscope_wan26, fallback: siliconflow_flux}
   i2v:   {default: dashscope_wan22_i2v, fallback: siliconflow_wan22}
-  talk:  {default: dashscope_wan22_s2v, fallback: fal_infinitalk}
+  talk:  {default: dashscope_wan22_s2v}   # 无 fallback：第三方口型兜底（fal）已于 2026-11-04 移除
   tts:   {default: dashscope_cosyvoice, fallback: edge_tts}
   vlm:   {default: dashscope_qwen_vl_max}
 generation:
@@ -755,9 +761,9 @@ eq+unsharp 调色、程序化 BGM（`scripts/make_bgm.py` → `assets/bgm/`）�
 
 ### 12.2 每模块 Definition of Done（CI 绿灯标准）
 
-1. `ruff check` 0 告警；`mypy fastvideo` 通过
+1. `ruff check` 0 告警；`mypy fastvideo4` 通过
 2. 单测覆盖率 ≥ 80%（该模块文件）；Fake 模式下该模块独立可运行
-3. `fastvideo stage <module>` 用 Fake 跑通并产出约定目录结构的产物
+3. `fastvideo4 stage <module>` 用 Fake 跑通并产出约定目录结构的产物
 4. 错误路径（供应商失败/超时/预算超限）有用例覆盖
 5. README 段落更新：本模块的教学说明（输入/输出/可消融变量）
 
@@ -765,7 +771,7 @@ eq+unsharp 调色、程序化 BGM（`scripts/make_bgm.py` → `assets/bgm/`）�
 
 ```
 lint      → ruff check + ruff format --check
-type      → mypy fastvideo
+type      → mypy fastvideo4
 unit      → pytest -m "not api" --cov ≥ 80%
 smoke     → Fake 全链路冒烟(占位素材走完六步, 验证进度状态机与 FFmpeg)
 nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < ¥5)
@@ -779,7 +785,7 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 
 | 阶段 | 交付 | 退出标准 |
 |---|---|---|
-| P0 脚手架 | pyproject/environment.yaml/requirements/docker-compose/config/.env.example/目录骨架 + `doctor` | `fastvideo doctor` 全绿 |
+| P0 脚手架 | pyproject/environment.yaml/requirements/docker-compose/config/.env.example/目录骨架 + `doctor` | `fastvideo4 doctor` 全绿 |
 | P1 基础与 Provider | core 全部 + providers（含 Fake）+ pricing | Provider 契约测试全绿；**实测校准 `pricing.yaml`（各模型当前单价 + 单片成本模拟）** |
 | P2 业务模块 | m1 → m2 → m3 → m4 → m5 → m6 → m7 → m8 逐个 | 每个模块独立 DoD 达标 |
 | P3 编排 | `core/progress.py` 六步状态机 + `core/stages.py` 阶段执行器 + 血缘作废 + 单任务锁 | Fake 全链路点六次跑通；中断后再点只补缺口 |
@@ -798,7 +804,7 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 
 ### 13.3 联调验收总清单
 
-- [ ] `fastvideo doctor` 全绿
+- [ ] `fastvideo4 doctor` 全绿
 - [ ] IT-1 ~ IT-5 全部通过
 - [ ] 成本台账与供应商账单抽样核对一致
 - [ ] 全流程日志/事件流可回放；无 KEY 明文泄漏（grep 扫描）
@@ -816,9 +822,9 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 | 百炼 | 图生视频 wan2.2/2.x-i2v | [万相图生视频-首帧API参考（2.1-2.6）](https://help.aliyun.com/zh/model-studio/legacy-image-to-video-api-reference/) |
 | 百炼 | 图生视频 wan2.7-i2v | [万相2.7-图生视频API参考](https://help.aliyun.com/zh/model-studio/image-to-video-general-api-reference) |
 | 百炼 | 数字人/口型 wan2.2-s2v | [数字人wan2.2-s2v视频生成API参考](https://help.aliyun.com/zh/model-studio/wan-s2v-api) |
-| 百炼 | 口型替换 videoretalk（现兜底通道） | [VideoRetalk API参考](https://help.aliyun.com/zh/model-studio/videoretalk-api) |
-| fal.ai | 口型**兜底**通道 InfiniteTalk | [fal-ai/infinitalk（图像+音频）](https://fal.ai/models/fal-ai/infinitalk) · [/video-to-video（视频+音频重对口型）](https://fal.ai/models/fal-ai/infinitalk/video-to-video) · 规格实测取 `api/openapi/queue/openapi.json?endpoint_id=…` |
-| MeiGen | InfiniteTalk 论文/权重/本地推理 | [GitHub MeiGen-AI/InfiniteTalk](https://github.com/MeiGen-AI/InfiniteTalk)（480p/720p、sample_fps=16、VAE 时间步长 4 → 帧数 4n+1） |
+| 百炼 | 口型替换 videoretalk（A/B 链的历史通道；现行口型由 wan3.0 场景生成自带，**已无第三方兜底**） | [VideoRetalk API参考](https://help.aliyun.com/zh/model-studio/videoretalk-api) |
+| fal.ai | ~~口型兜底通道 InfiniteTalk~~（**2026-11-04 已从代码移除**，链接只作历史出处） | [fal-ai/infinitalk（图像+音频）](https://fal.ai/models/fal-ai/infinitalk) · [/video-to-video（视频+音频重对口型）](https://fal.ai/models/fal-ai/infinitalk/video-to-video) · 当年规格取自 `api/openapi/queue/openapi.json?endpoint_id=…` |
+| MeiGen | InfiniteTalk 论文/权重/本地推理（背景资料，本项目已不调用） | [GitHub MeiGen-AI/InfiniteTalk](https://github.com/MeiGen-AI/InfiniteTalk)（480p/720p、sample_fps=16、VAE 时间步长 4 → 帧数 4n+1） |
 | 百炼 | 临时文件上传（oss:// URL） | [上传本地文件获取临时URL](https://help.aliyun.com/zh/model-studio/get-temporary-file-url) |
 | 百炼 | 视觉理解 qwen-vl | [DashScope API 参考](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope) |
 | 百炼 | 模型总览 | [选择模型](https://help.aliyun.com/zh/model-studio/models) |
@@ -832,14 +838,14 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 | 第 1 讲 结构化输出 | m1 + core.schema | LLM JSON 约束、Pydantic 校验、剧本 ⇄ 可读文本的双向映射（`core/script_text.py`） |
 | 第 2 讲 角色一致性 | m2 + m3 + m9 | 资产锚定（种子/风格闸门）、参考图条件注入（首帧多图 + r2v）、蒸馏必留词校验、量化度量与消融实验（`scripts/run_ablation.py`） |
 | 第 3 讲 视频扩散应用 | m4 | I2V 异步任务、提示词工程、并发与限流 |
-| 第 4 讲 语音与口型 | m5 + m6 | TTS 选型、S2V 原理、本地视觉处理管线 |
+| 第 4 讲 语音与口型 | m5 + `core/voiceref.py` + m6 | TTS 选型与台词时长预算、**角色语音**（「按住说话」录音 → 清洗 → `reference_audio`，没录音就不发）、口型与语音同源（C 链：wan3.0 一次调用；独立的 S2V / videoretalk 链已移除，历史见 `INTEGRATION.md`） |
 | 第 5 讲 剪辑合成 | m7 | FFmpeg 滤镜图、转场设计、混音 |
 | 第 6 讲 流水线编排 | core/progress.py + core/stages.py | 进度状态机与幂等续跑、血缘驱动的产物作废、单一装配入口、人工闸门与自动评审的分工、成本熔断与降级台账 |
 | 第 7 讲（进阶）互操作 | providers 封装 | A2A Agent Card 封装、MCP 工具接入 |
 
-### 14.3 架构演进：早期原型 → 当前版本
+### 14.3 与 FastVideo2 的继承关系
 
-| 早期单体原型 | 当前版本 |
+| FastVideo2 | FastVideo4 |
 |---|---|
 | main.py 单体 | core/modules/providers/app 分层 |
 | 本地 FLUX + Wan + MultiTalk | 全 API（百炼/DeepSeek），MultiTalk → wan2.2-s2v |

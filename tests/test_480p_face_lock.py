@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from fastvideo.core.config import (
+from fastvideo4.core.config import (
     RESOLUTIONS,
     AppConfig,
     load_config,
@@ -30,11 +30,11 @@ from fastvideo.core.config import (
     tier_hard_gates_faces,
     tier_locks_faces,
 )
-from fastvideo.core.scenegroup import group_scenes
-from fastvideo.core.schema import BaseInfo, DialogueLine, Shot, ShotType
-from fastvideo.modules.m4_scene import plan_inputs
-from fastvideo.providers.base import Capability, ref_paths
-from fastvideo.providers.fake import FakeT2IProvider, fake_script
+from fastvideo4.core.scenegroup import group_scenes
+from fastvideo4.core.schema import BaseInfo, DialogueLine, Shot, ShotType
+from fastvideo4.modules.m4_scene import plan_inputs
+from fastvideo4.providers.base import Capability, ref_paths
+from fastvideo4.providers.fake import FakeT2IProvider, fake_script
 
 
 def _cfg(tmp_path, resolution: str, *, fake: bool = True) -> AppConfig:
@@ -110,7 +110,7 @@ def test_480p_t2i_provider_actually_accepts_reference_images(tmp_path):
     上一版的病灶就在这：开关为 true 而 provider 收不了参考图，`_char_refs` 每次返回空列表、
     只落一条事件，成片照常交付、看板全绿。
     """
-    from fastvideo.providers.factory import make_provider
+    from fastvideo4.providers.factory import make_provider
 
     # fake=False：`--fake` 会把装配整个换成 Fake provider，那样测的是 Fake 的能力位，
     # 不是这一档真正会发请求的那个端点（这条测试要钉的正是"线路通了"）
@@ -129,8 +129,8 @@ async def test_m3_at_480p_sends_the_portrait_as_first_frame_condition(storage, l
     盘上判据用 `keyframe_gen{ref_count,ref_ids}`（README 的"通电判据"就是它）：
     按事件的 shot ↔ 剧本的 shot 对齐，比按下标 zip provider 的调用次数稳。
     """
-    from fastvideo.core.schema import Asset
-    from fastvideo.modules.m3_storyboard import build_storyboard
+    from fastvideo4.core.schema import Asset
+    from fastvideo4.modules.m3_storyboard import build_storyboard
 
     real = _cfg(tmp_path, "480P")
     script = fake_script(BaseInfo(topic="t"))
@@ -166,7 +166,7 @@ async def test_m3_at_480p_sends_the_portrait_as_first_frame_condition(storage, l
 
 def test_480p_never_auto_reshoots_even_when_the_face_clearly_drifts(tmp_path):
     """度量说脸换了人：480P 一条都不许进自动重做，720P 必须进（同报告同判据）。"""
-    from fastvideo.modules.m9_metrics import gate_failures
+    from fastvideo4.modules.m9_metrics import gate_failures
 
     report = {
         "judge_trusted": True,
@@ -190,7 +190,7 @@ def test_480p_never_auto_reshoots_even_when_the_face_clearly_drifts(tmp_path):
 
 def test_resolutions_api_does_not_claim_480p_unlocks_faces(tmp_path):
     """/api/resolutions 的说明文字由该档的实际开关算出来（面板不抄第二份事实）。"""
-    from fastvideo.app.api import resolutions
+    from fastvideo4.app.api import resolutions
 
     rows = {r["resolution"]: r for r in resolutions()["resolutions"]}
     for res in RESOLUTIONS:
@@ -202,7 +202,7 @@ def test_resolutions_api_does_not_claim_480p_unlocks_faces(tmp_path):
 
 def test_ref_image_warning_now_covers_480p(tmp_path):
     """选了收不了参考图的 t2i → 任何档都提前拦（判据取自 configs，不是硬写的分辨率清单）。"""
-    from fastvideo.core.model_catalog import ref_image_warning
+    from fastvideo4.core.model_catalog import ref_image_warning
 
     assert ref_image_warning("t2i", "wanx2.1-t2i-turbo", "480P"), (
         "480P 已经锁脸了，还放用户挑一个收不了参考图的模型 = 静默漂脸"
@@ -211,12 +211,18 @@ def test_ref_image_warning_now_covers_480p(tmp_path):
     assert ref_image_warning("i2v", "wanx2.1-t2i-turbo", "480P") == "", "只管 t2i 这一族"
 
 
-def test_tier_conflict_no_longer_tells_users_480p_does_not_lock_faces():
-    """旧文案"480P 不锁脸"必须消失：判据改了还留着文案，就是对着不存在的前提劝用户加钱。"""
-    from fastvideo.core.talkmode import tier_conflict
+def test_tier_conflict_is_gone_with_its_last_reason_to_exist():
+    """`tier_conflict()` 整个函数已删除：它最后只剩"人工换母带会声画错位"那一条告警，
+    而音轨已恒为模型原声 → 函数恒返回空串、面板那条红幅永不出现。
 
-    msg = tier_conflict("scripted_talk", "480P")
-    assert "不锁脸" not in msg, msg
+    留这条断言是因为它历史上栽过两次同类跟头（"480P 不锁脸"随 480P 开锁脸作废却还挂着、
+    "音色由模型定跨镜头可能换嗓子"在音色参考上线后变成对着已生效的机制报警）：
+    判据没了、文案还在，用户就会对着一个不存在的前提做决定（甚至加钱）。
+    """
+    from fastvideo4.core import talkmode
+
+    assert not hasattr(talkmode, "tier_conflict")
+    assert not hasattr(talkmode, "DEFAULT_VOICE_SOURCE")
 
 
 # ───────────────────────── 场景片段：与分辨率无关，两档发同一张角色图 ─────────────────────────
@@ -255,7 +261,7 @@ def test_scene_clip_sends_the_same_portrait_at_every_resolution(storage, tmp_pat
     cids = [c.character_id for c in script.characters[:2]]
     _write_assets(storage, [f"char_{c}" for c in cids] + [f"scene_{script.scenes[0].scene_id}"])
     group = group_scenes(script)[0]
-    plan = plan_inputs(real, storage, {}, script, group, {}, lines=[], frames={})
+    plan = plan_inputs(real, storage, {}, script, group, {}, frames={})
     assert plan.img_cids == cids, plan.img_cids
     assert [f"图{i + 1}" for i in range(len(plan.img_cids))] == [p[0] for p in plan.plan.images], (
         "提示词里的 图N 必须与 media 数组同序，否则锁的是别人的脸"

@@ -80,7 +80,7 @@ onMounted(load)
     </table>
     <p v-else-if="!error" class="muted">检查中…</p>
     <p class="muted small">
-      「项目内置运行时」= 这份目录自带 ffmpeg、权重与依赖锁，换机器不靠宿主机装了什么。
+      换机器不靠宿主机装了什么。
       前端产物 <code>web/dist</code> 需要 node，构建：<code>cd web && npm ci && npm run build</code>。
     </p>
   </div>

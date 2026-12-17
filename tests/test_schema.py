@@ -1,6 +1,6 @@
 """数据契约测试（Schema-first 的守门员）。"""
 
-from fastvideo.core.schema import (
+from fastvideo4.core.schema import (
     BaseInfo,
     JobStatus,
     ProjectConfig,
@@ -10,7 +10,7 @@ from fastvideo.core.schema import (
     ShotType,
     TransitionType,
 )
-from fastvideo.providers.fake import fake_script
+from fastvideo4.providers.fake import fake_script
 
 
 def test_fake_script_is_schema_valid():
@@ -40,7 +40,9 @@ def test_project_config_defaults():
     # 口型不再是选项：wan3.0 场景片段自带台词口型，音轨恒为模型原声。
     # 默认值散落多处=静默分歧，所以这里钉住 schema 这一份。
     assert pc.talk_mode == "scripted_talk"
-    assert pc.voice_source == "model"
+    # `voice_source`（音轨来源）已于 2026-11-25 删除：音轨恒为模型原声，换回 TTS 母带
+    # 实测声画错位 0～2.2s 且每镜偏移不同。老 run_meta 里那个键由 Pydantic 忽略。
+    assert "voice_source" not in ProjectConfig.model_fields
     assert pc.ignored_legacy_fields == []
     assert pc.budget_limit_cny == 150.0
 

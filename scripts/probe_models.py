@@ -1,6 +1,6 @@
 """模型协议探测：用最小花费试出 .env 里指定的模型**真正接受哪种请求协议**。
 
-为什么需要它：`fastvideo/providers/protocols.py` 的协议表是按百炼命名习惯**推断**的；
+为什么需要它：`fastvideo4/providers/protocols.py` 的协议表是按百炼命名习惯**推断**的；
 新模型（wan3.0-video / qwen-image-3.0 等）的官方请求体无法离线确认。推断错了不是
 "效果差一点"，而是每个请求都 400 —— 而 400 会被 fallback 掩盖成"付费模型也能跑"，
 让人误判改动无效。本脚本把"哪个协议被接受"变成一次可观测的实验。
@@ -27,9 +27,14 @@ from typing import Any
 
 import httpx
 
-from fastvideo.core.config import CONFIGS_DIR, load_config
-from fastvideo.providers import protocols
-from fastvideo.providers.dashscope import API_BASE, COMPAT_BASE
+from fastvideo4.core import endpoints
+from fastvideo4.core.config import CONFIGS_DIR, load_config
+from fastvideo4.providers import protocols
+
+# 探单脚本打的端点 = 当前 `.env` 解析出来的那两条（不是 providers 模块里的公共默认值）：
+# 换套餐/业务空间后探单若仍打公共端点，"模型不可用"的结论就是假的。
+API_BASE = endpoints.task_base_url()
+COMPAT_BASE = endpoints.compat_base_url()
 
 for _stream in (sys.stdout, sys.stderr):  # Windows GBK 控制台 → UTF-8
     try:
@@ -124,27 +129,19 @@ def _variants(
         ]
         return out
     if cap == "talk":
+        # A/B 独立口型链（wan2.2-s2v 的图片+音频、wan2.7 的 driving_audio）已于 2026-11-04
+        # 删除 → talk 只剩 C 链一种请求形态：**台词写在提示词里**、模型自己发声。
         return [
             (
-                "i2v_driving_audio",
+                protocols.TALK_SCRIPTED,
                 f"{API_BASE}/services/aigc/video-generation/video-synthesis",
                 {
                     "model": model,
                     "input": {
-                        "prompt": TINY_PROMPT,
+                        "prompt": TINY_PROMPT + '（他说："我到了。"）',
                         "media": [{"type": "first_frame", "url": image_url}],
                     },
                     "parameters": {"resolution": "480P", "duration": 5},
-                },
-                _ASYNC_HEADER,
-            ),
-            (
-                protocols.TALK_S2V,
-                f"{API_BASE}/services/aigc/video-generation/video-synthesis",
-                {
-                    "model": model,
-                    "input": {"image_url": image_url, "audio_url": image_url},
-                    "parameters": {"resolution": "480P", "watermark": False},
                 },
                 _ASYNC_HEADER,
             ),
@@ -184,7 +181,7 @@ async def probe_cap(cfg, cap: str, image_url: str | None, results: dict) -> None
             "t2i": "dashscope_t2i",
             "i2v": "dashscope_i2v",
             "r2v": "dashscope_r2v",
-            "talk": "dashscope_s2v",
+            "talk": "dashscope_i2v",
         }.get(cap, ""),
         "",
     )
@@ -252,12 +249,14 @@ async def main() -> int:
         return 1
     image_url = None
     if any(c in args.caps for c in ("i2v", "talk", "r2v")):
-        from fastvideo.utils.dashscope_upload import upload_local_file
-        from fastvideo.utils.image import make_placeholder_image
+        from fastvideo4.utils.dashscope_upload import upload_local_file
+        from fastvideo4.utils.image import make_placeholder_image
 
         tmp = Path(".probe_frame.png")
         make_placeholder_image(tmp, label="probe", color="#3c3c5a")
-        image_url = await upload_local_file(cfg.dashscope_api_key, "probe", tmp)
+        image_url = await upload_local_file(
+            cfg.dashscope_api_key, "probe", tmp, base_url=cfg.dashscope_task_base_url
+        )
         print(f"探测用首帧已上传: {image_url[:60]}…")
 
     results: dict = {}

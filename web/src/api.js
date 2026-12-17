@@ -37,7 +37,7 @@ export const api = {
     fetch(`/api/runs/${encodeURIComponent(id)}/scene-groups/${encodeURIComponent(gid)}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     }).then(unwrap),
-  // 单资产生成：只画这一张角色图 / 场景图（缺了才画；已有 → 后端 409，界面弹提示）
+  // 单资产生成：只画这一张角色图 / 场景图（缺则文生图；已有 → 以它为参考重画，原图留底可「↩ 恢复」）
   genChar: (id, cid) => post(`/api/runs/${encodeURIComponent(id)}/characters/${encodeURIComponent(cid)}/generate`),
   genScene: (id, sid) => post(`/api/runs/${encodeURIComponent(id)}/scenes/${encodeURIComponent(sid)}/generate`),
   // 回到"最原始"那一版（不是上一版）：没有原点时后端 409，界面显示「无原始版本」
@@ -66,7 +66,9 @@ export const api = {
       `&run_id=${encodeURIComponent(runId || '')}`
     ).then(unwrap),
   // 中途改模型（含口型模型）：只对**之后**的步骤生效（已落盘产物不动）；持锁期间后端会拒绝。
-  // payload 形如 { model_overrides: {text,t2i,i2v}, talk_mode, voice_source }
+  // payload 形如 { model_overrides: {text,t2i,i2v} }。老字段（talk_mode/talk_model/
+  // voice_source/videos_missing_only）发过来会被后端归进 ignored_legacy_fields 并留痕，
+  // 响应里回显在 ignored_legacy_fields —— 别再当它们还生效。
   patchRunModels: (id, payload) =>
     fetch(`/api/runs/${encodeURIComponent(id)}/models`, {
       method: 'PATCH',
@@ -105,6 +107,15 @@ export const api = {
   putArtifact: (id, stage, name, file) =>
     fetch(`/api/runs/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(stage)}/${encodeURIComponent(name)}`,
       { method: 'PUT', body: file }).then(unwrap),
+  // 角色语音：把「按住说话」录下的一段（Blob，webm/ogg/mp4 由浏览器定）落成该角色的音色样本。
+  // 与图片上传同为裸二进制 PUT；后端统一转 16k 单声道 wav 并按官方「音色参考音频N」发。
+  putCharVoice: (id, cid, blob) =>
+    fetch(`/api/runs/${encodeURIComponent(id)}/characters/${encodeURIComponent(cid)}/voice`,
+      { method: 'PUT', body: blob }).then(unwrap),
+  // 删掉角色语音 = 该角色回到「语音由模型自动生成」
+  delCharVoice: (id, cid) =>
+    fetch(`/api/runs/${encodeURIComponent(id)}/characters/${encodeURIComponent(cid)}/voice`,
+      { method: 'DELETE' }).then(unwrap),
   // 开始生成（一次一步）
   steps: (id) => fetch(`/api/runs/${encodeURIComponent(id)}/steps`).then(unwrap),
   // 成本到线后的人工确认：抬高上限（留空 = 后端按已花+剩余预估给一个值）
@@ -123,6 +134,11 @@ export const api = {
   putScriptText: (id, text) =>
     fetch(`/api/runs/${encodeURIComponent(id)}/script/text`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+    }).then(unwrap),
+  // 导入剧本：与 putScriptText 同一份后端实现，区别是允许这条 run 还没有剧本
+  importScript: (id, text) =>
+    fetch(`/api/runs/${encodeURIComponent(id)}/script/import`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
     }).then(unwrap),
   delScript: (id) =>
     fetch(`/api/runs/${encodeURIComponent(id)}/script`, { method: 'DELETE' }).then(unwrap),

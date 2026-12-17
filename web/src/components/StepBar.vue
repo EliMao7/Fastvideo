@@ -25,6 +25,19 @@ const gate = computed(() => props.steps?.budget_gate || null)
 const paused = computed(() => !!gate.value?.pending)
 const disabled = computed(() => busy.value || props.steps?.running || otherBusy.value || paused.value)
 
+// 「谁把按钮占着」：/steps 里的 running_info 由后端读全局任务锁给出，比 taskBusy 多
+// 一句"具体是哪件事"（锁里原来只有 kind="step"，回答不了用户的问题）。
+// 别的 run 占用时**也**用它：同一把锁的两个视图分成两段文案，就是同一件事说两遍。
+const running = computed(() => props.steps?.running_info || null)
+
+function sinceText(sec) {
+  if (sec === null || sec === undefined) return ''
+  const m = Math.floor(sec / 60)
+  if (m < 1) return `${Math.floor(sec)} 秒`
+  if (m < 60) return `${m} 分钟`
+  return `${Math.floor(m / 60)} 小时 ${m % 60} 分`
+}
+
 const STATE_CLS = { done: 'ok', gap: 'warn', active: 'run', failed: 'err', pending: 'idle' }
 const STATE_LABEL = {
   done: '已完成', gap: '有缺口', active: '生成中', failed: '失败', pending: '待生成',
@@ -71,9 +84,6 @@ async function runStep() {
 
     <div v-if="error" class="alert err">{{ error }}</div>
     <div v-if="notice" class="alert ok">{{ notice }}</div>
-    <div v-if="otherBusy" class="alert warn">
-      任务 {{ taskBusy.run_id }} 正在生成中（{{ taskBusy.kind }}）；一次只允许一个任务。
-    </div>
 
     <div class="toolbar" style="margin-top: 10px">
       <button class="btn primary" :disabled="disabled || !next" @click="runStep">
@@ -86,5 +96,15 @@ async function runStep() {
         上限 ¥{{ Number(props.steps?.budget_cny || 0).toFixed(0) }}
       </span>
     </div>
+
+    <!-- 按钮为什么点不动，写在这行里。原来只有一个 bool（steps.running）：用户看不出是
+         本 run 正在跑、还是别的 run 占着全局锁，也不知道跑了多久、是不是卡死了。 -->
+    <p v-if="running" class="runningNote">
+      正在进行【{{ running.label }}】任务<template v-if="!running.mine">
+        ，占着全局锁的是任务 <code>{{ running.run_id }}</code></template><template
+        v-if="running.since_sec != null"> · 已跑 {{ sinceText(running.since_sec) }}</template><template
+        v-if="running.beat_age_sec != null"> · 上次心跳 {{ sinceText(running.beat_age_sec) }}前</template>
+      <span class="muted" title="防止同一批镜头付两次钱">· 一次只跑一个，跑完自动恢复</span>
+    </p>
   </div>
 </template>
