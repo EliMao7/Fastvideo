@@ -1,4 +1,4 @@
-# FastVideo4 🎬
+# FastVideo 🎬
 
 输入一个主题，产出一部带对白、带口型、带转场的 AI 短剧 —— **全程走 API，不需要 GPU**。
 
@@ -9,7 +9,7 @@
 
 ## 多模态 Agent 编排
 
-同一个 run 两种走法、**一份执行器**：分步（面板 / `fastvideo4 step`）或图（`fastvideo4 graph`）。
+同一个 run 两种走法、**一份执行器**：分步（面板 / `fastvideo step`）或图（`fastvideo graph`）。
 缺口由 `core/progress.py` 从盘上算，执行只走 `core/stages.py` 这一份装配。
 
 ```mermaid
@@ -38,7 +38,7 @@ flowchart LR
 ```bash
 ./scripts/setup.sh          # 装环境。Windows 上换成 .\scripts\setup.ps1
 conda activate fastvideo3   # 每次新开终端都要先这句
-fastvideo4 serve            # 然后浏览器打开 http://127.0.0.1:8000
+fastvideo serve            # 然后浏览器打开 http://127.0.0.1:8000
 ```
 
 ## 命令行（与面板同一份执行器）
@@ -46,28 +46,28 @@ fastvideo4 serve            # 然后浏览器打开 http://127.0.0.1:8000
 不想开浏览器时用这些命令，和面板走的是同一条流水线，**两边可以交替**（面板建的任务命令行接着补，反过来也行）。
 
 ```bash
-fastvideo4 new --topic "校园喜剧" --duration 30 --fake    # Fake：零成本、无需 KEY
-fastvideo4 step <run_id>                                 # 点一次补一步，共 5 次
+fastvideo new --topic "校园喜剧" --duration 30 --fake    # Fake：零成本、无需 KEY
+fastvideo step <run_id>                                 # 点一次补一步，共 5 次
 
-fastvideo4 doctor --probe                                # 真跑前先探活（欠费/未开通别等烧钱才知道）
-fastvideo4 new --topic "职场新人的第一天" --resolution 720P --budget 150
-fastvideo4 step <run_id>                                 # 到上限会停下问人：
-fastvideo4 budget-continue <run_id> 200                  #   抬上限，从停下处接着跑
+fastvideo doctor --probe                                # 真跑前先探活（欠费/未开通别等烧钱才知道）
+fastvideo new --topic "职场新人的第一天" --resolution 720P --budget 150
+fastvideo step <run_id>                                 # 到上限会停下问人：
+fastvideo budget-continue <run_id> 200                  #   抬上限，从停下处接着跑
 ```
 
 常用命令：
 
 | 想做的事                             | 命令                                                                                     |
 | ------------------------------------ | ---------------------------------------------------------------------------------------- |
-| 按意见改剧本（只作废真被改到的镜头） | `fastvideo4 script-regen <run> --prompt "…" --mode revise`                            |
-| 只重出一张图 / 一组视频              | `fastvideo4 asset-gen` · `fastvideo4 scene-gen`                                     |
-| 进度 / 成本 / 降级 / 一致性          | `fastvideo4 cost <run>` · `consistency <run>` · `output/<run>/run_summary.json`  |
+| 按意见改剧本（只作废真被改到的镜头） | `fastvideo script-regen <run> --prompt "…" --mode revise`                            |
+| 只重出一张图 / 一组视频              | `fastvideo asset-gen` · `fastvideo scene-gen`                                     |
+| 进度 / 成本 / 降级 / 一致性          | `fastvideo cost <run>` · `consistency <run>` · `output/<run>/run_summary.json`  |
 | 只重跑剪辑（零 API 费）/ 消融四臂    | `python scripts/recompose_final.py <run>` · `python scripts/run_ablation.py --fake` |
 
 ## 项目结构
 
 ```
-fastvideo4/
+fastvideo/
 ├── core/       # 判据：config(档位) progress(缺口) stages(唯一装配) storage(产物+血缘+事件)
 │               #   scenegroup/voiceref/voice_budget draft_norm+script_text cost/pricing/pause tasklock
 ├── modules/    # 执行：m1 剧本 → m9 度量（与教学章节 1:1；m4_scene 是当前主干）
@@ -95,7 +95,7 @@ output/<run_id>/# script.json assets/ storyboard/ audio/ clips/ final/ qc/
 | 台账        | SQLite JobStore + JSON 文件：`cost.json` 逐条计费 · `events.jsonl` 全事件 · `lineage.json` 血缘 · `degradations.json` 降级                                                                       |
 | HTTP        | httpx + tenacity 直连（不套 LLM 框架：请求形状、错误文本、计费口径都能直接读）                                                                                                                              |
 
-**档位差异**（`GET /api/resolutions` 就是这张表；单价来自 `pricing.yaml`，`fastvideo4 refresh-prices` 回写）：
+**档位差异**（`GET /api/resolutions` 就是这张表；单价来自 `pricing.yaml`，`fastvideo refresh-prices` 回写）：
 
 | 档位           | 成片尺寸   | 30 秒预估  | 锁脸 | 度量 | 自动重拍     | 立绘抽卡  |
 | -------------- | ---------- | ---------- | ---- | ---- | ------------ | --------- |
@@ -108,16 +108,16 @@ output/<run_id>/# script.json assets/ storyboard/ audio/ clips/ final/ qc/
 ## 开发者
 
 ```bash
-pip install -e ".[dev]" && ruff check . && mypy fastvideo4
+pip install -e ".[dev]" && ruff check . && mypy fastvideo
 pytest          # 离线：单元 + Fake 全链路 + Web API（无需 KEY）
 pytest -m api   # 真实 API 冒烟（需 .env）
 cd web && npm ci && npm run build          # 产物 web/dist 由后端同源托管；index.html 带 no-cache，
                                            # 构建完普通刷新就是新版
 
-fastvideo4 serve --reload                  # 改后端代码自动重启
+fastvideo serve --reload                  # 改后端代码自动重启
 cd web && npm run dev                      # 改前端要热更新：→ :5173，/api 自动代理到 :8000
-fastvideo4 serve --host 0.0.0.0 --port 8710  # 局域网里另一台机器打开面板
-python -m uvicorn fastvideo4.app.api:app --port 8000  # 不想装 fastvideo4 命令时，仓库根直接起
+fastvideo serve --host 0.0.0.0 --port 8710  # 局域网里另一台机器打开面板
+python -m uvicorn fastvideo.app.api:app --port 8000  # 不想装 fastvideo 命令时，仓库根直接起
 ```
 
 三条硬规矩（都有测试钉着）：**同一事实只有一份实现** · **降级必须响亮**（进 `degradations.json`

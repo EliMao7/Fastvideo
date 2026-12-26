@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from fastvideo4.core.schema import Asset, BaseInfo
-from fastvideo4.modules.m2_assets import build_assets
-from fastvideo4.modules.m3_storyboard import build_storyboard
-from fastvideo4.providers.base import ProviderError
-from fastvideo4.providers.fake import FakeT2IProvider, FakeVLMProvider, fake_script
+from fastvideo.core.schema import Asset, BaseInfo
+from fastvideo.modules.m2_assets import build_assets
+from fastvideo.modules.m3_storyboard import build_storyboard
+from fastvideo.providers.base import ProviderError
+from fastvideo.providers.fake import FakeT2IProvider, FakeVLMProvider, fake_script
 
 
 async def test_build_assets_registers_all(cfg, storage, ledger):
@@ -111,7 +111,7 @@ async def test_storyboard_regen_on_vlm_reject(cfg, storage, ledger):
 
 async def test_storyboard_distills_meta_prompt(cfg, storage, ledger):
     """元提示词必须经 TEXT 蒸馏（此前"你是AI绘画提示词专家…要求1-6"全文直塞绘图模型）。"""
-    from fastvideo4.providers.fake import FakeTextProvider
+    from fastvideo.providers.fake import FakeTextProvider
 
     script = fake_script(BaseInfo(topic="t"))
     t2i = FakeT2IProvider()
@@ -128,7 +128,7 @@ async def test_storyboard_distills_meta_prompt(cfg, storage, ledger):
 
 async def test_storyboard_distill_failure_falls_back(cfg, storage, ledger):
     """蒸馏失败退化原文，绝不阻塞管线。"""
-    from fastvideo4.providers.fake import FakeTextProvider
+    from fastvideo.providers.fake import FakeTextProvider
 
     class BrokenText(FakeTextProvider):
         async def chat(self, messages, json_schema=None, **kw):
@@ -213,7 +213,7 @@ async def test_asset_best_of_n_picks_via_vlm(cfg, storage, ledger):
             self.scored: list[str] = []
 
         async def review(self, media, *, rubric, dest=None):
-            from fastvideo4.core.schema import ReviewResult
+            from fastvideo.core.schema import ReviewResult
 
             self.n += 1
             self.scored.append(Path(media[0]).name)
@@ -247,7 +247,7 @@ async def test_storyboard_survives_flaky_judge(cfg, storage, ledger):
     passed+feedback、缺 score → review() 抛 ReviewParseError → 整个 storyboard
     步骤在出帧之后崩掉，用户再点一次逐步又付一遍钱。抽查是质量增益不是前置条件。
     """
-    from fastvideo4.providers.base import ReviewParseError
+    from fastvideo.providers.base import ReviewParseError
 
     class FlakyVLM(FakeVLMProvider):
         async def review(self, media, *, rubric, dest=None):
@@ -271,9 +271,9 @@ def test_scene_prompt_is_background_only_and_strips_characters():
     尾缀一句"无人物"压不住。而这张图现在是场景级生成的 reference_image（提示词里
     写明"空景背景（图中无人）"），图里若带了人，每个镜头都会多出路人。
     """
-    from fastvideo4.core.config import AppConfig
-    from fastvideo4.core.schema import BaseInfo, Character, Scene, Script
-    from fastvideo4.modules.m2_assets import scene_background_prompt
+    from fastvideo.core.config import AppConfig
+    from fastvideo.core.schema import BaseInfo, Character, Scene, Script
+    from fastvideo.modules.m2_assets import scene_background_prompt
 
     script = Script(
         base_info=BaseInfo(topic="t"),
@@ -310,9 +310,9 @@ def test_scene_prompt_rejects_plot_fragments_and_portrait_style_words():
     """
     import re
 
-    from fastvideo4.core.config import AppConfig
-    from fastvideo4.core.schema import BaseInfo, Character, Scene, Script
-    from fastvideo4.modules.m2_assets import scene_background_prompt
+    from fastvideo.core.config import AppConfig
+    from fastvideo.core.schema import BaseInfo, Character, Scene, Script
+    from fastvideo.modules.m2_assets import scene_background_prompt
 
     cfg = AppConfig(fake=True)
     cfg.style_suffix = (
@@ -451,7 +451,7 @@ async def test_uploaded_portrait_redrawn_only_when_named(cfg, storage, ledger):
     - 覆盖 → 「换定妆照」这个动作毫无意义（用户传完点开始生成，脸又被模型换回去）；
     - 永不重画 → 点了毫无反应（2026-11-06 实测：改了描述想按新描述重画，什么也没发生）。
     """
-    from fastvideo4.core.storage import original_of
+    from fastvideo.core.storage import original_of
 
     script = fake_script(BaseInfo(topic="t"))
     cid = script.characters[0].character_id
@@ -553,7 +553,7 @@ async def test_uploaded_scene_redrawn_only_when_named(cfg, storage, ledger):
 
     与定妆照同一套两难：覆盖 → 上传没意义；永不重画 → 改了提示词点了毫无反应。
     """
-    from fastvideo4.core.storage import original_of
+    from fastvideo.core.storage import original_of
 
     script = fake_script(BaseInfo(topic="t"))
     sid = script.scenes[0].scene_id

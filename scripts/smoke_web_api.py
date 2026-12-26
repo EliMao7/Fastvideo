@@ -1,4 +1,4 @@
-"""Web API 全链路冒烟脚本（需先启动 fastvideo4 serve --port 8765）。
+"""Web API 全链路冒烟脚本（需先启动 fastvideo serve --port 8765）。
 
 流程：health → POST 新建 Fake 任务 → 循环「开始生成」补完五步 → 校验详情/产物文件 → 输出结果。
 用途：本地或 CI 环境验证 "FastAPI + Vue 面板" 全链路（零成本，Fake 模式）。

@@ -2,21 +2,21 @@
 
 from pathlib import Path
 
-from fastvideo4.core.schema import BaseInfo
-from fastvideo4.modules.m2_assets import build_assets
-from fastvideo4.modules.m3_storyboard import build_storyboard
-from fastvideo4.modules.m4_shots import generate_shots
-from fastvideo4.modules.m5_audio import synthesize_dialogues
-from fastvideo4.modules.m6_talk import make_talk_clips
-from fastvideo4.modules.m7_edit import build_srt, compose_final
-from fastvideo4.providers.fake import (
+from fastvideo.core.schema import BaseInfo
+from fastvideo.modules.m2_assets import build_assets
+from fastvideo.modules.m3_storyboard import build_storyboard
+from fastvideo.modules.m4_shots import generate_shots
+from fastvideo.modules.m5_audio import synthesize_dialogues
+from fastvideo.modules.m6_talk import make_talk_clips
+from fastvideo.modules.m7_edit import build_srt, compose_final
+from fastvideo.providers.fake import (
     FakeI2VProvider,
     FakeT2IProvider,
     FakeTalkProvider,
     FakeTTSProvider,
     fake_script,
 )
-from fastvideo4.utils.ffmpeg import probe_duration
+from fastvideo.utils.ffmpeg import probe_duration
 
 
 async def test_compose_final_end_to_end(cfg, storage, ledger, jobs):
@@ -49,8 +49,8 @@ async def test_compose_final_end_to_end(cfg, storage, ledger, jobs):
 
 async def test_compose_muxes_dialogue_when_talk_missing(cfg, storage, ledger, jobs):
     """S2V 降级路径：对话镜头只有 I2V 片段时，对白音轨必须直叠进成片。"""
-    from fastvideo4.utils.audio import wav_duration
-    from fastvideo4.utils.ffmpeg import extract_audio, probe_duration
+    from fastvideo.utils.audio import wav_duration
+    from fastvideo.utils.ffmpeg import extract_audio, probe_duration
 
     script = fake_script(BaseInfo(topic="降级混音测试"))
     t2i = FakeT2IProvider()
@@ -91,7 +91,7 @@ def test_build_srt_timing(cfg, storage):
 
 def _clip(tmp_path: Path, name: str, dur: float = 2.0, color: str = "red") -> Path:
     """造一条带静音音轨的规格统一小片段（merge_all 输入等价于 normalize 产物）。"""
-    from fastvideo4.utils import ffmpeg as ff
+    from fastvideo.utils import ffmpeg as ff
 
     img = tmp_path / f"{name}.png"
     from PIL import Image
@@ -113,7 +113,7 @@ def _clip(tmp_path: Path, name: str, dur: float = 2.0, color: str = "red") -> Pa
 
 def test_merge_all_single_pass_duration_and_streams(tmp_path):
     """4 片段 [cut, dissolve, fade]：总时长 = Σdur − 2×fade；音视频轨齐全。"""
-    from fastvideo4.utils import ffmpeg as ff
+    from fastvideo.utils import ffmpeg as ff
 
     clips = [
         _clip(tmp_path, f"c{i}", dur=2.0, color=c)
@@ -133,7 +133,7 @@ def test_merge_all_single_pass_duration_and_streams(tmp_path):
 
 def test_merge_all_all_cuts_is_lossless_copy(tmp_path):
     """全 cut 序列：concat -c copy 零重编码（时长精确、无转码损伤路径）。"""
-    from fastvideo4.utils import ffmpeg as ff
+    from fastvideo.utils import ffmpeg as ff
 
     clips = [_clip(tmp_path, f"k{i}", dur=1.5) for i in range(3)]
     out = tmp_path / "straight.mp4"
@@ -142,7 +142,7 @@ def test_merge_all_all_cuts_is_lossless_copy(tmp_path):
 
 
 def test_concat_demux_copy_mode(tmp_path):
-    from fastvideo4.utils import ffmpeg as ff
+    from fastvideo.utils import ffmpeg as ff
 
     clips = [_clip(tmp_path, f"d{i}", dur=1.0) for i in range(2)]
     out = tmp_path / "cat.mp4"
@@ -152,7 +152,7 @@ def test_concat_demux_copy_mode(tmp_path):
 
 def test_final_master_subtitle_grade_bgm_loudnorm(tmp_path):
     """终审母版单 pass：字幕+调色+BGM ducking+两 pass loudnorm 一次成型。"""
-    from fastvideo4.utils import ffmpeg as ff
+    from fastvideo.utils import ffmpeg as ff
 
     src = _clip(tmp_path, "src", dur=3.0)
     srt = tmp_path / "t.srt"
@@ -186,7 +186,7 @@ def test_final_master_subtitle_grade_bgm_loudnorm(tmp_path):
 
 
 def test_loudnorm_measure_parses_or_none(tmp_path):
-    from fastvideo4.utils import ffmpeg as ff
+    from fastvideo.utils import ffmpeg as ff
 
     src = _clip(tmp_path, "ln", dur=2.0)
     m = ff.loudnorm_measure(src)
@@ -253,7 +253,7 @@ def _parse_srt(text: str) -> list[tuple[float, float, str]]:
 
 def _script_with(specs: list[tuple[str, list[str], float]]):
     """[(镜头号, [台词…], 秒数)] → 最小可用剧本。字幕测试要精确控制句数与文本。"""
-    from fastvideo4.core.schema import DialogueLine, Scene, Script, Shot, ShotType
+    from fastvideo.core.schema import DialogueLine, Scene, Script, Shot, ShotType
 
     shots = [
         Shot(
@@ -289,7 +289,7 @@ def _dub(script, dur_by_shot: dict[str, float]) -> list:
     对不上号的行，测的就不是真实数据形状 —— 旧测试正是这样写的，所以判据一改就整条
     测不到东西（cue 数为 0）。
     """
-    from fastvideo4.core.schema import AudioLine
+    from fastvideo.core.schema import AudioLine
 
     out = []
     for sh in script.all_shots():
@@ -371,8 +371,8 @@ def test_subtitle_and_title_card_use_the_same_font():
     旧配置是两份各写各的：标题卡优先 msyh.ttc（微软雅黑）、字幕写死 SimHei（黑体）
     → 片名与对白字体不一致，观众一眼看得出。
     """
-    from fastvideo4.modules.m7_edit import subtitle_style
-    from fastvideo4.utils.image import CJK_FONT_CANDIDATES, cjk_font
+    from fastvideo.modules.m7_edit import subtitle_style
+    from fastvideo.utils.image import CJK_FONT_CANDIDATES, cjk_font
 
     family, path = cjk_font()
     assert (family, path) == CJK_FONT_CANDIDATES[0] or (family, path) in CJK_FONT_CANDIDATES
@@ -390,12 +390,12 @@ def test_subtitle_is_songserif_smaller_and_not_fake_bold():
     只会让 libass 拉出一条假粗，缩小字号后宋体的细笔画就糊了。旧配置是
     SimHei（黑体）+ Bold=1 + Fontsize=12，那套里假粗无害，所以这三条必须同时成立。
     """
-    from fastvideo4.modules.m7_edit import (
+    from fastvideo.modules.m7_edit import (
         SUBTITLE_FONT_SIZE,
         subtitle_font_family,
         subtitle_style,
     )
-    from fastvideo4.utils.image import CJK_FONT_CANDIDATES
+    from fastvideo.utils.image import CJK_FONT_CANDIDATES
 
     assert CJK_FONT_CANDIDATES[0][0] == "SimSun", "候选表第一位就是全片那一款"
     assert "simsun" in CJK_FONT_CANDIDATES[0][1].lower()
@@ -411,10 +411,10 @@ def test_subtitle_is_songserif_smaller_and_not_fake_bold():
 
 def test_generated_prompts_forbid_onscreen_text():
     """三条生成路径（首帧/运动/口型）都必须禁止画面文字 —— 字幕只有一个来源。"""
-    from fastvideo4.core.config import load_config
-    from fastvideo4.core.prompts import NO_ONSCREEN_TEXT
-    from fastvideo4.modules.m4_shots import _motion_prompt
-    from fastvideo4.modules.m6_talk import _scripted_prompt
+    from fastvideo.core.config import load_config
+    from fastvideo.core.prompts import NO_ONSCREEN_TEXT
+    from fastvideo.modules.m4_shots import _motion_prompt
+    from fastvideo.modules.m6_talk import _scripted_prompt
 
     cfg = load_config(resolution="480P")
     assert "字幕" in cfg.negative_prompt and "text" in cfg.negative_prompt

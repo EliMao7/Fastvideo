@@ -25,9 +25,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from fastvideo4.core.config import AppConfig, ProviderRouting
-from fastvideo4.core.prompts import NO_ONSCREEN_TEXT
-from fastvideo4.core.schema import (
+from fastvideo.core.config import AppConfig, ProviderRouting
+from fastvideo.core.prompts import NO_ONSCREEN_TEXT
+from fastvideo.core.schema import (
     BaseInfo,
     Character,
     DialogueLine,
@@ -36,16 +36,16 @@ from fastvideo4.core.schema import (
     Shot,
     ShotType,
 )
-from fastvideo4.core.talkmode import (
+from fastvideo.core.talkmode import (
     channel,
     needs_clip_for_dialogue,
     provider_name,
 )
-from fastvideo4.modules.m4_shots import shots_need_i2v
-from fastvideo4.modules.m6_talk import _scripted_duration, _scripted_prompt, make_talk_clips
-from fastvideo4.providers.base import Capability, CapabilityMismatchError, ProviderError
-from fastvideo4.providers.dashscope import DashScopeWan27Base, DashScopeWan30TalkProvider
-from fastvideo4.providers.fake import (
+from fastvideo.modules.m4_shots import shots_need_i2v
+from fastvideo.modules.m6_talk import _scripted_duration, _scripted_prompt, make_talk_clips
+from fastvideo.providers.base import Capability, CapabilityMismatchError, ProviderError
+from fastvideo.providers.dashscope import DashScopeWan27Base, DashScopeWan30TalkProvider
+from fastvideo.providers.fake import (
     FakeI2VProvider,
     FakeT2IProvider,
     FakeTalkProvider,
@@ -217,7 +217,7 @@ def test_scripted_prompt_lines_verbatim_and_look_anchor():
 
 
 def test_speech_verb_is_deterministic_and_from_emotion():
-    from fastvideo4.modules.m6_talk import _speech_verb
+    from fastvideo.modules.m6_talk import _speech_verb
 
     assert _speech_verb("angry") == "怒道"
     assert _speech_verb("neutral") == "说"
@@ -259,7 +259,7 @@ def test_scripted_talk_mode_selects_its_own_channel_and_needs_no_clip(cfg):
     # 错位"那一条告警，而音轨已恒为模型原声 → 函数恒返回空串、面板那条红幅永不出现。
     # 此前它也删过两句同类文案（"480P 不锁脸"、"音色由模型定，跨镜头可能换嗓子"）——
     # 教训是"判据改了、文案没跟着改"，所以这里钉住"别把空壳加回来"。
-    from fastvideo4.core import talkmode
+    from fastvideo.core import talkmode
 
     assert not hasattr(talkmode, "tier_conflict")
 
@@ -304,9 +304,9 @@ class _Wan30Like(FakeTalkProvider):
 
 
 async def _prep(cfg, storage, ledger, script):
-    from fastvideo4.modules.m2_assets import build_assets
-    from fastvideo4.modules.m3_storyboard import build_storyboard
-    from fastvideo4.modules.m5_audio import synthesize_dialogues
+    from fastvideo.modules.m2_assets import build_assets
+    from fastvideo.modules.m3_storyboard import build_storyboard
+    from fastvideo.modules.m5_audio import synthesize_dialogues
 
     assets = await build_assets(cfg, FakeT2IProvider(), script, storage, ledger)
     frames = await build_storyboard(cfg, FakeT2IProvider(), script, assets, storage, ledger)
@@ -391,7 +391,7 @@ async def test_scripted_talk_reuses_existing_clip_on_resume(cfg, storage, ledger
 
 # ─────────────────────── 装配与预估：模式就是选择器 ───────────────────────
 def test_factory_assembles_scripted_channel_from_mode(cfg):
-    from fastvideo4.providers.factory import _talk_route
+    from fastvideo.providers.factory import _talk_route
 
     cfg.talk_mode = "scripted_talk"
     cfg.routing = {
@@ -410,7 +410,7 @@ def test_scripted_channel_price_lookup_is_wired():
     2026-10-12 官网价目页回填进 pyproject.toml 单价表：480P 0.3 / 720P 0.6 / 1080P 1.2，
     prime 是 0.45 / 0.9 / 1.8。限时 7 折**不记**：折扣随时停，按折扣记会让熔断晚跳。
     """
-    from fastvideo4.core.cost import price_of_provider, price_of_route
+    from fastvideo.core.cost import price_of_provider, price_of_route
 
     assert price_of_route("dashscope_wan30_talk", "talk", "1080P") == 1.2
     assert price_of_route("dashscope_wan30_talk", "talk", "720P") == 0.6
@@ -432,7 +432,7 @@ async def test_voice_source_is_gone_and_no_driver_is_made(cfg, storage, ledger, 
     `core/talkmode.py`（连同"为什么别把这个旋钮加回来"）。所以这里钉的是**字段不存在**：
     留着一个恒为 `model`、且没有任何分支读它的字段，就是给下一个人留一个假开关。
     """
-    from fastvideo4.core.config import AppConfig
+    from fastvideo.core.config import AppConfig
 
     assert "voice_source" not in AppConfig.model_fields
     assert not hasattr(cfg, "voice_source")
@@ -469,8 +469,8 @@ def test_srt_uses_window_proportions_for_model_audio_shots():
     实测形状：镜头 4.04s、我们母带 2.53s → 若照 TTS 时长排，字幕会在镜头后半段提前消失，
     而模型可能还在说话；比例铺满窗口最坏只是某句早/晚半秒，不会整条串位。
     """
-    from fastvideo4.core.schema import AudioLine
-    from fastvideo4.modules.m7_edit import build_srt
+    from fastvideo.core.schema import AudioLine
+    from fastvideo.modules.m7_edit import build_srt
 
     script = _duo_script()
     # line_id 必须按 m5 的真实口径 `{shot_id}_{句序}` —— 字幕条目现在从剧本取，配音清单
@@ -526,7 +526,7 @@ async def test_leftover_driver_wav_cannot_change_the_final_cut(cfg, storage, led
     成片照旧声画错位（语音领先口型 0～2.2 秒）。换轨链删除后，这个形状必须仍然成立 ——
     老 run 目录里的遗留文件是常态，判断依据永远不能是"盘上有没有那个文件"。
     """
-    from fastvideo4.modules.m7_edit import compose_final
+    from fastvideo.modules.m7_edit import compose_final
 
     script = _duo_script()
     _talk, talks, _fb = await _run_talk(cfg, storage, ledger, jobs, script)
@@ -600,7 +600,7 @@ def test_scripted_talk_follows_the_selected_i2v_model_when_same_family():
     不跟随的后果就是 `run_20261011_231024` 的形状：同一个 run 里 `i2v=wan3.0-video-prime`、
     `talk=wan3.0-video` 两种档位混跑，账单对不上用户的选择。
     """
-    from fastvideo4.providers.factory import _wan30_talk_model
+    from fastvideo.providers.factory import _wan30_talk_model
 
     cfg = AppConfig(fake=False, dashscope_api_key="sk-test")
     assert _wan30_talk_model(cfg) == "wan3.0-video", "没选就跟目录默认"
@@ -622,7 +622,7 @@ def test_scripted_talk_follows_the_selected_i2v_model_when_same_family():
 
 
 async def test_scripted_talk_assembled_uses_selected_i2v_model(cfg):
-    from fastvideo4.providers.factory import make_provider
+    from fastvideo.providers.factory import make_provider
 
     cfg.fake = False
     cfg.dashscope_api_key = "sk-test"

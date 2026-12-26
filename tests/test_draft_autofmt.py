@@ -22,18 +22,18 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core.draft_norm import (
+import fastvideo.app.api as api_mod
+from fastvideo.core.draft_norm import (
     flat,
     labels_of,
     normalize_draft,
     quoted_spans,
     spoken_lines,
 )
-from fastvideo4.core.schema import BaseInfo, Script
-from fastvideo4.core.script_text import parse_script_text, render_script_text
-from fastvideo4.core.storage import RunStorage
-from fastvideo4.providers.fake import fake_script
+from fastvideo.core.schema import BaseInfo, Script
+from fastvideo.core.script_text import parse_script_text, render_script_text
+from fastvideo.core.storage import RunStorage
+from fastvideo.providers.fake import fake_script
 
 RUN = "run_20260101_000077"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -53,7 +53,7 @@ def client(outdir, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_lock(outdir):
-    from fastvideo4.core import tasklock
+    from fastvideo.core import tasklock
 
     tasklock.release(outdir)
     yield
@@ -66,8 +66,8 @@ def _never_touch_network(monkeypatch):
     `run_meta.fake=true` 的 run 走的是假模式（`_cfg_for_run` 现在会恢复这个标记），
     这里再兜一层：真有代码绕过标记，也只是拿到一个 fake provider，不会烧钱。
     """
-    from fastvideo4.core.config import AppConfig
-    from fastvideo4.providers import factory
+    from fastvideo.core.config import AppConfig
+    from fastvideo.providers import factory
 
     real = factory.make_provider
 
@@ -261,7 +261,7 @@ def _stub_formatter(monkeypatch, outdir, reply: str, sink: list[str]):
     两条都要：`run_meta.fake=false`（否则 `_cfg_for_run` 恢复假模式，端点根本不建 provider）
     与 `factory.make_provider` 换成替身（否则测试会拿 .env 里的真 key 打付费接口）。
     """
-    from fastvideo4.providers import factory
+    from fastvideo.providers import factory
 
     meta_path = outdir / RUN / "run_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -477,7 +477,7 @@ def test_import_fills_missing_appearances_and_says_so(client, outdir, monkeypatc
     钉三件事：① 一次调用补完所有空角色（不是逐角色各花一次钱）；② 已有外貌的角色原样不动
     （改它就是换那个角色的脸，会连带作废定妆照与全部首帧）；③ 补写动作出现在 notes 里。
     """
-    from fastvideo4.providers import factory
+    from fastvideo.providers import factory
 
     called: list[str] = []
     _mk_run(outdir, RUN, with_script=False)

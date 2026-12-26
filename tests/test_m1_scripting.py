@@ -1,9 +1,9 @@
 """m1 剧本生成：结构化输出、句长约束、外部反馈迭代。"""
 
-from fastvideo4.core.schema import BaseInfo
-from fastvideo4.modules.m1_scripting import MAX_LINE_CHARS, generate_script, line_length_violations
-from fastvideo4.providers.base import ModerationError, TextProvider
-from fastvideo4.providers.fake import FakeTextProvider, fake_script
+from fastvideo.core.schema import BaseInfo
+from fastvideo.modules.m1_scripting import MAX_LINE_CHARS, generate_script, line_length_violations
+from fastvideo.providers.base import ModerationError, TextProvider
+from fastvideo.providers.fake import FakeTextProvider, fake_script
 
 
 async def test_generate_script_basic(cfg, storage, ledger):
@@ -42,7 +42,7 @@ async def test_scene_leaving_its_place_bounces_then_is_recorded(cfg, storage, le
     """
     import json
 
-    from fastvideo4.core.schema import DialogueLine, Scene, Script, Shot, ShotType
+    from fastvideo.core.schema import DialogueLine, Scene, Script, Shot, ShotType
 
     bad = Script(
         base_info=BaseInfo(topic="t", target_duration_sec=12),
@@ -129,8 +129,8 @@ async def test_moderation_retry_path(cfg, storage, ledger):
 
 
 def test_enforce_transition_variety_on_all_cut_script():
-    from fastvideo4.core.schema import TransitionType
-    from fastvideo4.modules.m1_scripting import enforce_transition_variety
+    from fastvideo.core.schema import TransitionType
+    from fastvideo.modules.m1_scripting import enforce_transition_variety
 
     script = fake_script(BaseInfo(topic="t"))
     for sh in script.all_shots():
@@ -143,7 +143,7 @@ def test_enforce_transition_variety_on_all_cut_script():
 
 
 def test_enforce_keeps_already_varied_script():
-    from fastvideo4.modules.m1_scripting import enforce_transition_variety
+    from fastvideo.modules.m1_scripting import enforce_transition_variety
 
     script = fake_script(BaseInfo(topic="t"))  # 本身含 dissolve/fade
     before = {sh.transition_out for sh in script.all_shots()}
@@ -178,7 +178,7 @@ class _Reply(TextProvider):
 
 
 def _two_char_script():
-    from fastvideo4.core.schema import Character
+    from fastvideo.core.schema import Character
 
     script = fake_script(BaseInfo(topic="天庭裁员"))
     script.characters = [
@@ -190,7 +190,7 @@ def _two_char_script():
 
 async def test_fill_appearances_never_touches_a_filled_one(cfg, storage, ledger):
     """已有外貌一律不碰：改它 = 换那个角色的脸 = 定妆照与全部首帧作废（花真钱）。"""
-    from fastvideo4.modules.m1_scripting import fill_appearances
+    from fastvideo.modules.m1_scripting import fill_appearances
 
     script = _two_char_script()
     text = _Reply(
@@ -213,7 +213,7 @@ async def test_fill_appearances_never_touches_a_filled_one(cfg, storage, ledger)
 
 async def test_fill_appearances_keeps_empty_when_clues_are_zero(cfg, storage, ledger):
     """模型说"推不出"就留空 + 记事件：一句没依据的漂亮描述比空格更坏（全片换脸的源头）。"""
-    from fastvideo4.modules.m1_scripting import fill_appearances
+    from fastvideo.modules.m1_scripting import fill_appearances
 
     script = _two_char_script()
     text = _Reply('{"characters": [{"character_id": "c_empty", "appearance": ""}]}')
@@ -224,7 +224,7 @@ async def test_fill_appearances_keeps_empty_when_clues_are_zero(cfg, storage, le
 
 async def test_fill_appearances_failure_does_not_break_the_save(cfg, storage, ledger):
     """供应商坏了/回了非 JSON：只记事件，原样返回 —— 保存不能因为"外貌没补上"而失败。"""
-    from fastvideo4.modules.m1_scripting import fill_appearances
+    from fastvideo.modules.m1_scripting import fill_appearances
 
     script = _two_char_script()
     out = await fill_appearances(cfg, _Reply("", fail=True), script, storage, ledger)
@@ -233,7 +233,7 @@ async def test_fill_appearances_failure_does_not_break_the_save(cfg, storage, le
 
 
 async def test_fill_appearances_skipped_when_nothing_missing(cfg, storage, ledger):
-    from fastvideo4.modules.m1_scripting import fill_appearances
+    from fastvideo.modules.m1_scripting import fill_appearances
 
     script = fake_script(BaseInfo(topic="测试主题"))
     assert all(c.appearance.strip() for c in script.characters), "夹具本身应人人有外貌"

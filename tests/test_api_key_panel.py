@@ -20,9 +20,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core import envfile
-from fastvideo4.core.config import load_config
+import fastvideo.app.api as api_mod
+from fastvideo.core import envfile
+from fastvideo.core.config import load_config
 
 SECRET = "sk-live-key-abcdef0123456789"
 NEW_KEY = "sk-brand-new-key-99887766"
@@ -183,7 +183,7 @@ def test_same_site_and_bare_calls_are_allowed(client, dotenv):
 def test_cannot_swap_key_mid_generation(client, dotenv, outdir):
     """生成中不许换 KEY：换 KEY 就是换账号，前半段扣 A、后半段扣 B，
     "已花 ¥X / 成本上限"这套账当场作废（用户还会误以为停的是自己设的上限）。"""
-    from fastvideo4.core import tasklock
+    from fastvideo.core import tasklock
 
     ok, _st = tasklock.acquire(outdir, "run_locked", "scene")
     assert ok, _st
@@ -214,7 +214,7 @@ def stub_probe(monkeypatch):
     stub_probe.result = ("ok", "KEY 有效，账户正常")
     stub_probe.calls = calls
     stub_probe.bases = []
-    import fastvideo4.providers.dashscope as ds
+    import fastvideo.providers.dashscope as ds
 
     monkeypatch.setattr(ds, "probe_account", fake_probe)
     return stub_probe
@@ -284,7 +284,7 @@ def test_probe_is_blocked_cross_site_and_while_generating(client, dotenv, stub_p
         client.post("/api/api-keys/probe", headers={"Origin": "http://evil.example"}).status_code
         == 403
     )
-    from fastvideo4.core import tasklock
+    from fastvideo.core import tasklock
 
     ok, _st = tasklock.acquire(outdir, "run_locked", "scene")
     assert ok
@@ -309,7 +309,7 @@ def test_html_shell_is_no_cache_so_rebuilds_show_up(client):
     """真实故障：`StaticFiles` 不给 Cache-Control → 浏览器自己决定缓存 `index.html` 多久，
     于是 `npm run build` 出了新哈希、用户刷新却还拿到旧外壳（指向旧 bundle）。
     表现就是"后端重启了、代码是对的，界面上没有那个功能"，只能靠 Ctrl+F5 撞运气。"""
-    from fastvideo4.app.api import _web_dist
+    from fastvideo.app.api import _web_dist
 
     if not _web_dist().is_dir():  # 没构建前端时这条无从可测
         pytest.skip("web/dist 未构建")
@@ -321,7 +321,7 @@ def test_html_shell_is_no_cache_so_rebuilds_show_up(client):
 def test_hashed_assets_stay_immutable(client):
     """与上一条配对：`/assets/index-<hash>.js` 是内容寻址的，改一个字节就换名字，
     所以那边给长期缓存 —— 外壳每次问、资源不重复下载，刷新才既准又快。"""
-    from fastvideo4.app.api import _web_dist
+    from fastvideo.app.api import _web_dist
 
     dist = _web_dist()
     if not dist.is_dir():
@@ -341,7 +341,7 @@ def test_api_json_is_not_marked_immutable(client):
 
 def test_dotenv_is_git_ignored():
     """这把 KEY 落进 `.env`，所以"`.env` 不入库"是这个功能的**前提**，不是一个习惯。"""
-    from fastvideo4.core.config import PROJECT_ROOT
+    from fastvideo.core.config import PROJECT_ROOT
 
     lines = [
         ln.strip()

@@ -19,9 +19,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core.scenegroup import group_scenes
-from fastvideo4.core.schema import BaseInfo, DialogueLine, Scene, Script, Shot, ShotType
+import fastvideo.app.api as api_mod
+from fastvideo.core.scenegroup import group_scenes
+from fastvideo.core.schema import BaseInfo, DialogueLine, Scene, Script, Shot, ShotType
 
 RUN = "run_cast"
 
@@ -150,11 +150,11 @@ def test_scene_image_keeps_a_slot_when_the_cast_is_over_budget(tmp_path):
     现画一间屋子，与同场其它段落必然换布景（拆段共用同一张场景图正是为了避免这个）。
     裁掉的角色必须进 `dropped_images` 留痕，不能静默。
     """
-    from fastvideo4.core.assets import load_assets
-    from fastvideo4.core.config import load_config
-    from fastvideo4.core.scenegroup import MAX_REF_IMAGES
-    from fastvideo4.core.storage import RunStorage
-    from fastvideo4.modules.m4_scene import plan_inputs
+    from fastvideo.core.assets import load_assets
+    from fastvideo.core.config import load_config
+    from fastvideo.core.scenegroup import MAX_REF_IMAGES
+    from fastvideo.core.storage import RunStorage
+    from fastvideo.modules.m4_scene import plan_inputs
 
     cast = [f"c{i}" for i in range(1, 12)]  # 11 个人 > 10 张上限
     script = Script(
@@ -222,10 +222,10 @@ def test_merged_scene_sends_one_background_reference(tmp_path):
     以及给模型几份"同一间屋子"的互不完全一致的证据（它只能挑一份，另一份就成了噪声）。
     人工在界面上点名要带哪几张时照旧全听人的。
     """
-    from fastvideo4.core.assets import load_assets
-    from fastvideo4.core.config import load_config
-    from fastvideo4.core.storage import RunStorage
-    from fastvideo4.modules.m4_scene import plan_inputs
+    from fastvideo.core.assets import load_assets
+    from fastvideo.core.config import load_config
+    from fastvideo.core.storage import RunStorage
+    from fastvideo.modules.m4_scene import plan_inputs
 
     script = Script(
         base_info=BaseInfo(topic="一张景", target_duration_sec=20),

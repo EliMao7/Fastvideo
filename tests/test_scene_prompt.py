@@ -16,8 +16,8 @@ import json
 import pytest
 from test_scene_groups import _scene, _script, _shot
 
-from fastvideo4.core.scenegroup import SceneGroup, group_scenes, plan_references
-from fastvideo4.modules.m4_scene import scene_duration_sec, scene_prompt, transition_word
+from fastvideo.core.scenegroup import SceneGroup, group_scenes, plan_references
+from fastvideo.modules.m4_scene import scene_duration_sec, scene_prompt, transition_word
 
 
 def _two_shot_script():
@@ -37,7 +37,7 @@ def _two_shot_script():
 
 
 def _char_map():
-    from fastvideo4.core.schema import Character
+    from fastvideo.core.schema import Character
 
     return {
         "queen": Character(
@@ -86,7 +86,7 @@ def test_timestamps_follow_group_windows_exactly(cfg):
 
 def test_scene_duration_rounds_up_and_clamps_to_api_range():
     """duration 必须是 [2,30] 的整数；向上取整（少给一秒会切掉最后一句的尾巴）。"""
-    from fastvideo4.core.scenegroup import MAX_CLIP_SEC
+    from fastvideo.core.scenegroup import MAX_CLIP_SEC
 
     def g(dur: float) -> SceneGroup:
         return SceneGroup("s", ("s",), ("a",), dur, "地", "日", (), {"a": (0.0, dur)})
@@ -180,7 +180,7 @@ def test_negative_prompt_is_folded_into_the_text(cfg):
     用户那条清单排在最前（他的措辞优先），后面必须还跟着两条**结构级**负向 ——
     它们防的是本管线自己的形状带来的失真，不能因为谁把 `negative_prompt` 清空就失效。
     """
-    from fastvideo4.core.prompts import NO_EXTRA_CUTS, NO_UNSPECITED_PEOPLE
+    from fastvideo.core.prompts import NO_EXTRA_CUTS, NO_UNSPECITED_PEOPLE
 
     cfg.negative_prompt = "卡通, 模糊, 多余的手指"
     script = _two_shot_script()
@@ -193,7 +193,7 @@ def test_negative_prompt_is_folded_into_the_text(cfg):
 
 def test_structural_negatives_survive_an_empty_config(cfg):
     """配置里清空了负向清单，两条结构级负向也必须在（它们不来自用户偏好）。"""
-    from fastvideo4.core.prompts import NO_EXTRA_CUTS
+    from fastvideo.core.prompts import NO_EXTRA_CUTS
 
     cfg.negative_prompt = ""
     script = _two_shot_script()
@@ -207,7 +207,7 @@ def test_structural_negatives_survive_an_empty_config(cfg):
 
 def test_no_onscreen_text_declaration_is_always_present(cfg):
     """模型自己画的字幕会与 m7 烧的那条叠成两层（这条 bug 修过两次）。"""
-    from fastvideo4.core.prompts import NO_ONSCREEN_TEXT
+    from fastvideo.core.prompts import NO_ONSCREEN_TEXT
 
     script = _two_shot_script()
     p = scene_prompt(cfg, _group(script), script, _char_map())
@@ -216,7 +216,7 @@ def test_no_onscreen_text_declaration_is_always_present(cfg):
 
 def test_transition_word_comes_from_the_previous_shot(cfg):
     """转场词取自上一个镜头的 transition_out（它描述的是"怎么切到下一镜"）。"""
-    from fastvideo4.core.schema import TransitionType
+    from fastvideo.core.schema import TransitionType
 
     script = _script(
         [
@@ -293,7 +293,7 @@ def test_redraw_instruction_never_reaches_the_video_prompt(cfg):
     而且一个角色一次、每段重复 2-4 遍。
     判据与修法见 `core.prompts.visual_anchor`：按分句剔指令，剩多少描述用多少。
     """
-    from fastvideo4.core.prompts import visual_anchor
+    from fastvideo.core.prompts import visual_anchor
 
     script = _two_shot_script()
     cmap = _char_map()
@@ -317,9 +317,9 @@ def test_redraw_instruction_is_out_of_every_other_chain_too(cfg):
     m4_shots 的 r2v 链、m3 的首帧元提示词。各剥各的必然分叉 —— 那是本项目反复出现的
     根因，所以判据放在 `core.prompts.visual_anchor` 一处。
     """
-    from fastvideo4.modules.m3_storyboard import _shot_prompt
-    from fastvideo4.modules.m4_shots import _r2v_prompt
-    from fastvideo4.modules.m6_talk import _scripted_prompt
+    from fastvideo.modules.m3_storyboard import _shot_prompt
+    from fastvideo.modules.m4_shots import _r2v_prompt
+    from fastvideo.modules.m6_talk import _scripted_prompt
 
     script = _script(
         [
@@ -432,7 +432,7 @@ def test_every_on_screen_person_is_named_in_the_shot(cfg):
 
     一张没被指派过位置的脸参考 = 模型自己安排他走进画面（官方"不要多余人物"）。
     """
-    from fastvideo4.core.schema import Character
+    from fastvideo.core.schema import Character
 
     script = _script(
         [
@@ -491,8 +491,8 @@ class _SceneLike:
         self.seen: list[dict] = []
 
     async def submit(self, dest, image=None, audio=None, video=None, **params):
-        from fastvideo4.providers.fake import make_placeholder_image
-        from fastvideo4.utils.ffmpeg import image_to_video
+        from fastvideo.providers.fake import make_placeholder_image
+        from fastvideo.utils.ffmpeg import image_to_video
 
         self.seen.append({"image": image, **params})
         refs = params.get("references") or []
@@ -504,8 +504,8 @@ class _SceneLike:
         return "job-1"
 
     async def poll(self, job_id):
-        from fastvideo4.core.schema import JobStatus
-        from fastvideo4.providers.base import VideoJobStatus
+        from fastvideo.core.schema import JobStatus
+        from fastvideo.providers.base import VideoJobStatus
 
         return VideoJobStatus(status=JobStatus.SUCCEEDED, output_uri="x", usage={"duration": 8})
 
@@ -514,8 +514,8 @@ async def test_generate_scene_clips_sends_references_in_prompt_order(
     cfg, storage, ledger, tmp_path
 ):
     """media 数组顺序必须与提示词里的 图N/音频N 逐位对应 —— 错位不报错，只会锁错脸。"""
-    from fastvideo4.core.schema import Asset
-    from fastvideo4.modules.m4_scene import generate_scene_clips
+    from fastvideo.core.schema import Asset
+    from fastvideo.modules.m4_scene import generate_scene_clips
 
     script = _two_shot_script()
     assets = {}
@@ -535,7 +535,7 @@ async def test_generate_scene_clips_sends_references_in_prompt_order(
         asset_id="scene_scene_1", kind="scene", owner_id="scene_1", uri=str(sp)
     )
 
-    from fastvideo4.core.jobs import JobStore
+    from fastvideo.core.jobs import JobStore
 
     jobs = JobStore("sqlite:///:memory:")
     got = await generate_scene_clips(

@@ -14,8 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core.schema import BaseInfo, Scene, Script, Shot, ShotType
+import fastvideo.app.api as api_mod
+from fastvideo.core.schema import BaseInfo, Scene, Script, Shot, ShotType
 
 
 def _mk_run(client, outdir, run_id="run_sg"):
@@ -254,7 +254,7 @@ def test_generate_frames_writes_both_and_refuses_empty_prompts(client, outdir, m
             )
         return ["storyboard/x.png"]
 
-    from fastvideo4.modules import m4_scene
+    from fastvideo.modules import m4_scene
 
     monkeypatch.setattr(m4_scene, "generate_group_frames", fake_gen)
     monkeypatch.setattr(api_mod, "_require_idle", lambda action: None)
@@ -276,7 +276,7 @@ def test_delete_scene_clip_invalidates_downstream(client, outdir):
     clip.write_bytes(b"x" * 64)
     (root / "final").mkdir(exist_ok=True)
     (root / "final" / "final.mp4").write_bytes(b"y" * 64)
-    from fastvideo4.core.storage import RunStorage
+    from fastvideo.core.storage import RunStorage
 
     RunStorage("run_sg", root=root.parent).record_regeneration(
         "clips/scene_s1.mp4", ["script.json"], reason="t"
@@ -301,7 +301,7 @@ def test_prompt_edit_roundtrip_and_revert_to_default(client, outdir):
     否则改坏了只能手抄默认模板 —— 而默认模板会随剧本变化，抄回来的很快就又是旧的。
     """
     root = _mk_run(client, outdir)
-    from fastvideo4.core.storage import RunStorage
+    from fastvideo.core.storage import RunStorage
 
     st = RunStorage("run_sg", root=root.parent)
     gid = "s1"

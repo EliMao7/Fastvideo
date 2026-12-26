@@ -19,11 +19,11 @@ import pytest
 import respx
 from httpx import Response
 
-from fastvideo4.core import endpoints
-from fastvideo4.core.config import AppConfig, load_config
-from fastvideo4.providers import factory
-from fastvideo4.providers.base import Capability
-from fastvideo4.utils.dashscope_upload import upload_local_file
+from fastvideo.core import endpoints
+from fastvideo.core.config import AppConfig, load_config
+from fastvideo.providers import factory
+from fastvideo.providers.base import Capability
+from fastvideo.utils.dashscope_upload import upload_local_file
 
 #: 假想的套餐/业务空间端点（形状与 `token-plan.cn-beijing.maas.aliyuncs.com` 一致）
 _ROOT = "https://ws-example.cn-beijing.maas.aliyuncs.com"
@@ -310,7 +310,7 @@ async def test_probe_account_hits_configured_compat_endpoint():
         public = respx.post(f"{_PUBLIC_COMPAT}/chat/completions").mock(
             return_value=Response(200, json={})
         )
-        from fastvideo4.providers.dashscope import probe_account
+        from fastvideo.providers.dashscope import probe_account
 
         status, _ = await probe_account("sk-x", "qwen3.7-flash", base_url=_COMPAT)
         assert status == "ok" and route.called and not public.called
@@ -320,7 +320,7 @@ def test_poll_uses_submit_endpoint_for_all_task_providers():
     """轮询打提交时那个端点（写死公共端点 → "任务不存在"，看起来像模型不稳）。"""
     import inspect
 
-    from fastvideo4.providers import dashscope as ds
+    from fastvideo.providers import dashscope as ds
 
     src = inspect.getsource(ds.DashScopeBase._query_task)
     assert "self.api_base" in src and "API_BASE" not in src
@@ -331,7 +331,7 @@ def test_provider_module_has_no_hardcoded_url_left():
     import pathlib
     import re
 
-    p = pathlib.Path("fastvideo4/providers/dashscope.py")
+    p = pathlib.Path("fastvideo/providers/dashscope.py")
     hits = [
         ln
         for ln in p.read_text(encoding="utf-8").splitlines()
@@ -356,7 +356,7 @@ async def test_upload_endpoint_probe(code, body, want):
     参考图/首尾帧/口型音频都要先换 oss:// URL，`/uploads` 不在就等于视频链整条不通；
     不前置探出来，它会以"getPolicy 失败 HTTP 404"出现在已经花了钱的 m2/m6 里。
     """
-    from fastvideo4.providers.dashscope import probe_upload_endpoint
+    from fastvideo.providers.dashscope import probe_upload_endpoint
 
     with respx.mock:
         respx.get(f"{_TASK}/uploads").mock(return_value=Response(code, text=body))

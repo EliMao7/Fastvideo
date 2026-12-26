@@ -20,11 +20,11 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core import tasklock
-from fastvideo4.core.schema import BaseInfo
-from fastvideo4.core.storage import original_of, preserve_original, safe_promote
-from fastvideo4.providers.fake import fake_script
+import fastvideo.app.api as api_mod
+from fastvideo.core import tasklock
+from fastvideo.core.schema import BaseInfo
+from fastvideo.core.storage import original_of, preserve_original, safe_promote
+from fastvideo.providers.fake import fake_script
 
 RUN = "run_20260101_000091"
 
@@ -160,7 +160,7 @@ def test_asset_gen_cli_draws_only_the_requested_character(outdir):
     """
     from typer.testing import CliRunner
 
-    from fastvideo4.app.cli import app as cli_app
+    from fastvideo.app.cli import app as cli_app
 
     run_id = "run_20260101_000095"
     root, script = _mk_run(outdir, run_id, with_final=False)

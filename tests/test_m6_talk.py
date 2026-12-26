@@ -10,12 +10,12 @@ driving_audio 以及双人镜头的 overlay 豁免分支，都随那些链路于
 
 from pathlib import Path
 
-from fastvideo4.core.schema import BaseInfo, JobStatus
-from fastvideo4.modules.m2_assets import build_assets
-from fastvideo4.modules.m3_storyboard import build_storyboard
-from fastvideo4.modules.m5_audio import synthesize_dialogues
-from fastvideo4.modules.m6_talk import make_talk_clips
-from fastvideo4.providers.fake import (
+from fastvideo.core.schema import BaseInfo, JobStatus
+from fastvideo.modules.m2_assets import build_assets
+from fastvideo.modules.m3_storyboard import build_storyboard
+from fastvideo.modules.m5_audio import synthesize_dialogues
+from fastvideo.modules.m6_talk import make_talk_clips
+from fastvideo.providers.fake import (
     FakeI2VProvider,
     FakeT2IProvider,
     FakeTalkProvider,

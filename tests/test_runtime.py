@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import fastvideo4.app.api as api_mod
-import fastvideo4.core.runtime as runtime
-import fastvideo4.utils.ffmpeg as ffmpeg_mod
+import fastvideo.app.api as api_mod
+import fastvideo.core.runtime as runtime
+import fastvideo.utils.ffmpeg as ffmpeg_mod
 
 
 @pytest.fixture
@@ -195,7 +195,7 @@ def test_web_dist_status_flags_unbuilt_frontend(project, monkeypatch):
 
 def test_doctor_rows_come_from_one_source_for_cli_and_api(project, monkeypatch):
     """CLI 与 API 的清单同源（checks()），返回的每一项都是 {item, ok, detail}。"""
-    from fastvideo4.core.config import load_config
+    from fastvideo.core.config import load_config
 
     rows = runtime.checks(load_config(dotenv_path=project / "none.env"))
     items = [r["item"] for r in rows]
@@ -236,7 +236,7 @@ def test_doctor_shows_the_endpoint_from_env(project, monkeypatch):
         "DASHSCOPE_TEXT_BASE_URL",
     ):
         monkeypatch.delenv(k, raising=False)
-    from fastvideo4.core.config import load_config
+    from fastvideo.core.config import load_config
 
     rows = runtime.checks(load_config(dotenv_path=env))
     row = next(r for r in rows if r["item"] == "百炼端点(base_url)")
@@ -261,7 +261,7 @@ def test_api_doctor_and_provision_do_not_leak_keys(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "BIN_DIR", bin_dir)
     monkeypatch.setattr(runtime, "_runnable", lambda p: (True, "ffmpeg version fake"))
     # provision 会顺手取身份权重 —— 测试里绝不联网，桩掉它（下载失败的真实路径另有测试）
-    from fastvideo4.utils import faceid
+    from fastvideo.utils import faceid
 
     monkeypatch.setattr(faceid, "fetch_weights", lambda *a, **k: ([], "测试跳过下载"))
 

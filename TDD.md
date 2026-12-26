@@ -1,4 +1,4 @@
-# FastVideo4 技术设计文档（TDD）
+# FastVideo 技术设计文档（TDD）
 
 | 项 | 内容 |
 |---|---|
@@ -108,7 +108,7 @@ conda activate fastvideo3
 # ⚠ 先装 CPU 版 PyTorch（仅 YOLO 本地推理用），否则会默认拉 2.5GB+ 的 CUDA 版:
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
-pip install -e .                            # 以可编辑模式安装本项目, 获得 fastvideo4 CLI
+pip install -e .                            # 以可编辑模式安装本项目, 获得 fastvideo CLI
 
 # ── 步骤 3：安装 FFmpeg ──────────────────────────────────
 # Windows:  winget install --id Gyan.FFmpeg        (或 conda install -c conda-forge ffmpeg)
@@ -120,11 +120,11 @@ ffmpeg -version                             # 自检: 需 >= 6.0
 cp .env.example .env                        # 然后填入真实 KEY (见 §10)
 
 # ── 步骤 5：本地小模型下载（CPU 组件）────────────────────
-python -m fastvideo4.utils.fetch_models     # 下载 yolov8n-seg.pt (~6MB) 到 models/
+python -m fastvideo.utils.fetch_models     # 下载 yolov8n-seg.pt (~6MB) 到 models/
 
 # ── 步骤 6（可选·进阶）：数据库 ──────────────────────────
 docker compose up -d                        # 一键拉起 PostgreSQL 16
-fastvideo4 doctor                           # 环境自检: 依赖/ffmpeg/KEY/DB 全项体检
+fastvideo doctor                           # 环境自检: 依赖/ffmpeg/KEY/DB 全项体检
 ```
 
 ### 3.3 `environment.yaml`（conda 环境定义）
@@ -173,7 +173,7 @@ services:
     image: postgres:16-alpine          # 官方镜像, 拉取即用
     container_name: fv3-postgres
     environment:
-      POSTGRES_DB: ${FV3_PG_DB:-fastvideo4}
+      POSTGRES_DB: ${FV3_PG_DB:-fastvideo}
       POSTGRES_USER: ${FV3_PG_USER:-fv3}
       POSTGRES_PASSWORD: ${FV3_PG_PASSWORD:-fv3_change_me}
     ports: ["5432:5432"]
@@ -186,7 +186,7 @@ services:
     image: dpage/pgadmin4:latest
     profiles: ["tools"]                 # docker compose --profile tools up -d 才启动
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@fastvideo4.local
+      PGADMIN_DEFAULT_EMAIL: admin@fastvideo.local
       PGADMIN_DEFAULT_PASSWORD: ${FV3_PGADMIN_PASSWORD:-admin}
     ports: ["5050:80"]
     depends_on: [postgres]
@@ -198,7 +198,7 @@ volumes:
 - 应用侧通过配置切换：`config.profile: edu-sqlite | prod-postgres`，JobStore 的 `db_url` 据此选择 SQLite 或 PostgreSQL，**业务代码零感知**。
 - 无 Docker 的学生永远不需要碰这一节——这是教学设计，不是妥协。
 
-### 3.6 环境自检 `fastvideo4 doctor`
+### 3.6 环境自检 `fastvideo doctor`
 
 逐项检查并输出表格：conda/Python 版本 → 依赖可导入 → `ffmpeg -version` → `.env` KEY 存在性（不打印明文）→ 各 API `health_check`（可选）→ 数据库连通 → `models/yolov8n-seg.pt` 就位。任一失败给出修复指引。
 
@@ -362,7 +362,7 @@ output/<run_id>/
 > **2026-10-13 变更（重新引入，附约束）**：场景级生成把流程变成了**带人审回边的图**——
 > `script → assets(角色图‖场景图) → scene_videos → compose → final_gate →（点名重出则回到 scene_videos）`。
 > 上一版图路径被删的理由仍然成立，所以这次重新引入只允许一条铁律：
-> **`fastvideo4/graph/` 里的节点是薄适配器，只调用 `core/stages.py` 与 `app/cli.py::_run_step`，
+> **`fastvideo/graph/` 里的节点是薄适配器，只调用 `core/stages.py` 与 `app/cli.py::_run_step`，
 > 不复制任何业务判据。** 顺序/并行/中断/恢复归图，判据归那一份执行器。
 >
 > 分工因此是明确的：自动重做 ≤2 轮的实现**只在 `compose` 一处**（图上不 duplicated 一个自动环），
@@ -474,7 +474,7 @@ graph TD
 
 ## 6. 模块详细设计
 
-> 每个模块：单一职责、独立可运行（`fastvideo4 stage <name>`）、接口先行、Fake 可替换。接口签名为设计稿，实现阶段细化。
+> 每个模块：单一职责、独立可运行（`fastvideo stage <name>`）、接口先行、Fake 可替换。接口签名为设计稿，实现阶段细化。
 
 ### 6.0 基础层 `core/`
 
@@ -635,7 +635,7 @@ poll(job_id)   ──→ {status: pending|running|succeeded|failed, progress, ou
 ## 9. 目录结构
 
 ```
-FastVideo4\
+FastVideo\
 ├── PRD.md / TDD.md / README.md
 ├── pyproject.toml                 # 打包与工具配置
 ├── requirements.txt / environment.yaml
@@ -649,7 +649,7 @@ FastVideo4\
 │   │                              #   （--ablation 在质量档之后叠加；scripts/run_ablation.py 逐臂跑并出对比表）
 ├── prompts/                       # 提示词模板(版本化: scriptwriter.v1.md ...)
 ├── pricing.yaml                   # 各模型单价(成本台账依据)
-├── fastvideo4/
+├── fastvideo/
 │   ├── core/                      # config/schema/storage/cost/jobs + progress/stages/script_text/scriptio/tasklock
 │   ├── providers/                 # base/deepseek/dashscope/siliconflow/kling/edge_tts/fal/fake/factory
 │   ├── modules/                   # m1_scripting ... m8_review + m9_metrics(一致性度量)
@@ -658,7 +658,7 @@ FastVideo4\
 ├── tests/                         # 镜像结构; providers/fakes.py 全局复用
 ├── assets/bgm/                    # 免版权音乐
 ├── models/                        # yolov8n-seg.pt(setup 下载)
-└── output/                        # 运行产物 <run_id>/ + fastvideo4.db
+└── output/                        # 运行产物 <run_id>/ + fastvideo.db
 ```
 
 ---
@@ -685,7 +685,7 @@ FV3_BUDGET_LIMIT_CNY=50
 # ── 进阶数据库(prod-postgres 时生效) ──
 FV3_PG_HOST=localhost
 FV3_PG_PORT=5432
-FV3_PG_DB=fastvideo4
+FV3_PG_DB=fastvideo
 FV3_PG_USER=fv3
 FV3_PG_PASSWORD=fv3_change_me
 ```
@@ -761,9 +761,9 @@ eq+unsharp 调色、程序化 BGM（`scripts/make_bgm.py` → `assets/bgm/`）�
 
 ### 12.2 每模块 Definition of Done（CI 绿灯标准）
 
-1. `ruff check` 0 告警；`mypy fastvideo4` 通过
+1. `ruff check` 0 告警；`mypy fastvideo` 通过
 2. 单测覆盖率 ≥ 80%（该模块文件）；Fake 模式下该模块独立可运行
-3. `fastvideo4 stage <module>` 用 Fake 跑通并产出约定目录结构的产物
+3. `fastvideo stage <module>` 用 Fake 跑通并产出约定目录结构的产物
 4. 错误路径（供应商失败/超时/预算超限）有用例覆盖
 5. README 段落更新：本模块的教学说明（输入/输出/可消融变量）
 
@@ -771,7 +771,7 @@ eq+unsharp 调色、程序化 BGM（`scripts/make_bgm.py` → `assets/bgm/`）�
 
 ```
 lint      → ruff check + ruff format --check
-type      → mypy fastvideo4
+type      → mypy fastvideo
 unit      → pytest -m "not api" --cov ≥ 80%
 smoke     → Fake 全链路冒烟(占位素材走完六步, 验证进度状态机与 FFmpeg)
 nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < ¥5)
@@ -785,7 +785,7 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 
 | 阶段 | 交付 | 退出标准 |
 |---|---|---|
-| P0 脚手架 | pyproject/environment.yaml/requirements/docker-compose/config/.env.example/目录骨架 + `doctor` | `fastvideo4 doctor` 全绿 |
+| P0 脚手架 | pyproject/environment.yaml/requirements/docker-compose/config/.env.example/目录骨架 + `doctor` | `fastvideo doctor` 全绿 |
 | P1 基础与 Provider | core 全部 + providers（含 Fake）+ pricing | Provider 契约测试全绿；**实测校准 `pricing.yaml`（各模型当前单价 + 单片成本模拟）** |
 | P2 业务模块 | m1 → m2 → m3 → m4 → m5 → m6 → m7 → m8 逐个 | 每个模块独立 DoD 达标 |
 | P3 编排 | `core/progress.py` 六步状态机 + `core/stages.py` 阶段执行器 + 血缘作废 + 单任务锁 | Fake 全链路点六次跑通；中断后再点只补缺口 |
@@ -804,7 +804,7 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 
 ### 13.3 联调验收总清单
 
-- [ ] `fastvideo4 doctor` 全绿
+- [ ] `fastvideo doctor` 全绿
 - [ ] IT-1 ~ IT-5 全部通过
 - [ ] 成本台账与供应商账单抽样核对一致
 - [ ] 全流程日志/事件流可回放；无 KEY 明文泄漏（grep 扫描）
@@ -845,7 +845,7 @@ nightly   → pytest -m api (真实 KEY, secrets 注入, 最小用例, 成本 < 
 
 ### 14.3 与 FastVideo2 的继承关系
 
-| FastVideo2 | FastVideo4 |
+| FastVideo2 | FastVideo |
 |---|---|
 | main.py 单体 | core/modules/providers/app 分层 |
 | 本地 FLUX + Wan + MultiTalk | 全 API（百炼/DeepSeek），MultiTalk → wan2.2-s2v |

@@ -21,13 +21,13 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core import voiceref
-from fastvideo4.core.config import load_config
-from fastvideo4.core.scenegroup import MAX_REF_AUDIO_TOTAL_SEC, MAX_REF_AUDIOS, group_scenes
-from fastvideo4.core.schema import BaseInfo, DialogueLine, Scene, Script, Shot, ShotType
-from fastvideo4.core.storage import RunStorage
-from fastvideo4.modules.m4_scene import plan_inputs
+import fastvideo.app.api as api_mod
+from fastvideo.core import voiceref
+from fastvideo.core.config import load_config
+from fastvideo.core.scenegroup import MAX_REF_AUDIO_TOTAL_SEC, MAX_REF_AUDIOS, group_scenes
+from fastvideo.core.schema import BaseInfo, DialogueLine, Scene, Script, Shot, ShotType
+from fastvideo.core.storage import RunStorage
+from fastvideo.modules.m4_scene import plan_inputs
 
 RUN = "run_20260101_000098"
 
@@ -201,7 +201,7 @@ def test_few_speakers_use_the_full_budget_share(storage):
 
 # ─────────────────────── ② 只给说话人发音色 ───────────────────────
 def _plan(storage, script):
-    from fastvideo4.core.assets import load_assets
+    from fastvideo.core.assets import load_assets
 
     cfg = load_config(dotenv_path="none.env")
     g = group_scenes(script)[0]

@@ -20,14 +20,14 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core.config import AppConfig, load_config
-from fastvideo4.core.jobs import JobStore
-from fastvideo4.core.progress import compute_progress
-from fastvideo4.core.scenegroup import group_scenes
-from fastvideo4.core.storage import RunStorage
-from fastvideo4.modules.m4_scene import generate_scene_clips
-from fastvideo4.providers.base import Provider, VideoJobStatus
+import fastvideo.app.api as api_mod
+from fastvideo.core.config import AppConfig, load_config
+from fastvideo.core.jobs import JobStore
+from fastvideo.core.progress import compute_progress
+from fastvideo.core.scenegroup import group_scenes
+from fastvideo.core.storage import RunStorage
+from fastvideo.modules.m4_scene import generate_scene_clips
+from fastvideo.providers.base import Provider, VideoJobStatus
 
 WEB = Path(__file__).resolve().parents[1] / "web/src"
 
@@ -97,7 +97,7 @@ def _prepare(env):
 
 
 def _run(cfg, tts, script, st, *, only=None):
-    from fastvideo4.core.cost import CostLedger
+    from fastvideo.core.cost import CostLedger
 
     return asyncio.run(
         generate_scene_clips(

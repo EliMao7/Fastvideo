@@ -1,6 +1,6 @@
-# FastVideo4 Web 前端（Vue 3 + Vite）
+# FastVideo Web 前端（Vue 3 + Vite）
 
-简洁的单页面板，为 `fastvideo4/app/api.py`（FastAPI）提供 Web UI。无 UI 框架、无路由依赖，仅 `vue` 一个运行时依赖。
+简洁的单页面板，为 `fastvideo/app/api.py`（FastAPI）提供 Web UI。无 UI 框架、无路由依赖，仅 `vue` 一个运行时依赖。
 
 ## 开发
 
@@ -9,13 +9,13 @@ npm install
 npm run dev        # http://127.0.0.1:5173，/api 自动代理到 :8000
 ```
 
-同时在项目根目录启动后端：`fastvideo4 serve`（或 `uvicorn fastvideo4.app.api:app --port 8000`）。
+同时在项目根目录启动后端：`fastvideo serve`（或 `uvicorn fastvideo.app.api:app --port 8000`）。
 
 ## 构建（生产）
 
 ```bash
 npm run build      # 产物在 dist/，由 FastAPI 同源托管
-fastvideo4 serve   # 打开 http://127.0.0.1:8000
+fastvideo serve   # 打开 http://127.0.0.1:8000
 ```
 
 ## 结构

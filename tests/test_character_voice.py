@@ -25,12 +25,12 @@ from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 from test_scene_groups import _scene, _script, _shot
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core import voiceref
-from fastvideo4.core.scenegroup import MAX_REF_AUDIOS, RefPlan, group_scenes
-from fastvideo4.core.schema import AudioLine, Character
-from fastvideo4.core.storage import RunStorage
-from fastvideo4.core.voiceref import (
+import fastvideo.app.api as api_mod
+from fastvideo.core import voiceref
+from fastvideo.core.scenegroup import MAX_REF_AUDIOS, RefPlan, group_scenes
+from fastvideo.core.schema import AudioLine, Character
+from fastvideo.core.storage import RunStorage
+from fastvideo.core.voiceref import (
     MIN_USER_VOICE_SEC,
     USER_SAMPLE_CAP_SEC,
     USER_VOICE_MAX_SEC,
@@ -44,8 +44,8 @@ from fastvideo4.core.voiceref import (
     user_voices,
     voice_stats,
 )
-from fastvideo4.modules.m4_scene import plan_inputs, scene_prompt
-from fastvideo4.providers.fake import FakeTTSProvider
+from fastvideo.modules.m4_scene import plan_inputs, scene_prompt
+from fastvideo.providers.fake import FakeTTSProvider
 
 
 def _silence_wav(path: Path, sec: float, sr: int = 44100, ch: int = 2) -> Path:
@@ -65,7 +65,7 @@ def _silence_wav(path: Path, sec: float, sr: int = 44100, ch: int = 2) -> Path:
 
 # ─────────────────────── 落盘 ───────────────────────
 async def test_save_user_voice_normalises_to_16k_mono_wav(storage):
-    from fastvideo4.utils.audio import wav_duration
+    from fastvideo.utils.audio import wav_duration
 
     src = _silence_wav(Path(storage.root) / "in.wav", 3.0, sr=44100, ch=2)
     info = save_user_voice(storage, "c1", src)
@@ -108,7 +108,7 @@ async def test_user_voice_discovery_reads_disk_not_registry(storage):
 async def _line(tmp_path: Path, cid: str, sid: str, idx: int, text: str) -> AudioLine:
     dest = tmp_path / f"line_{sid}_{idx}.wav"
     await FakeTTSProvider().synthesize(text, voice="v", emotion="neutral", dest=dest)
-    from fastvideo4.utils.audio import wav_duration
+    from fastvideo.utils.audio import wav_duration
 
     return AudioLine(
         line_id=f"{sid}_{idx}",
@@ -130,7 +130,7 @@ async def test_recording_is_the_only_source_of_reference_audio(storage, tmp_path
     （旧版本这里比的是"录音 vs 配音母带谁赢"。母带派生那条路已按产品规则整体删除，
     所以现在要守的是更简单的一件事：**除了用户录音，没有别的东西会变成 音频N**。）
     """
-    from fastvideo4.utils.audio import wav_duration
+    from fastvideo.utils.audio import wav_duration
 
     save_user_voice(storage, "c1", _silence_wav(tmp_path / "in.wav", 2.0))
     got, skipped = build_voice_refs(storage, _wanted("c1"))
@@ -234,7 +234,7 @@ def test_prompt_names_who_gets_model_generated_voice(cfg):
     模型常把 B 也往那段样本上靠（两个人一个嗓子）。
     """
     script = _two_speaker_script()
-    from fastvideo4.core.scenegroup import group_scenes
+    from fastvideo.core.scenegroup import group_scenes
 
     plan = RefPlan(
         images=(("图1", "queen"), ("图2", "sanzang")),
@@ -248,7 +248,7 @@ def test_prompt_names_who_gets_model_generated_voice(cfg):
 
 
 def test_prompt_stays_unchanged_when_everyone_has_a_sample(cfg):
-    from fastvideo4.core.scenegroup import group_scenes
+    from fastvideo.core.scenegroup import group_scenes
 
     plan = RefPlan(
         images=(("图1", "queen"), ("图2", "sanzang")),
@@ -263,7 +263,7 @@ def test_prompt_stays_unchanged_when_everyone_has_a_sample(cfg):
 
 def test_first_last_mode_prompt_does_not_mentive_voice_sources(cfg):
     """首尾帧形态（ref_plan=None）发不了参考素材 → 不提"没有音色样本"这件事。"""
-    from fastvideo4.core.scenegroup import group_scenes
+    from fastvideo.core.scenegroup import group_scenes
 
     p = scene_prompt(
         cfg, group_scenes(_two_speaker_script())[0], _two_speaker_script(), _two_char_map(), None
@@ -340,7 +340,7 @@ async def test_replacing_voice_invalidates_consumers(client, outdir):
 
 def test_redo_hint_only_promises_auto_fix_when_no_clip_is_involved():
     """能承诺"点开始生成会补齐"的只有便宜产物；掺进场景片段就必须点名「↻ 重出」。"""
-    from fastvideo4.app.api import _redo_hint
+    from fastvideo.app.api import _redo_hint
 
     assert _redo_hint([]) == "", "没作废任何东西就别写一句「作废」"
     assert "会补齐" in _redo_hint(["storyboard/shot_s1_01.png", "audio/line_s1_01_0.wav"])
@@ -537,8 +537,8 @@ async def test_plan_inputs_is_the_single_source_of_numbering_and_provenance(stor
     现在的形状很干净：**录过音的人才有 `音频N`，且都记进 `recorded`** —— 参考音频只有
     这一个来源。旧版本在这里还分"录音 / 母带派生"两档，母带那档已随产品规则一起删除。
     """
-    from fastvideo4.core.assets import load_assets
-    from fastvideo4.core.config import load_config
+    from fastvideo.core.assets import load_assets
+    from fastvideo.core.config import load_config
 
     script = _script(
         [

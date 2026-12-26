@@ -26,14 +26,14 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from fastvideo4.core.assets import load_assets
-from fastvideo4.core.config import AppConfig, load_config
-from fastvideo4.core.cost import CostLedger
-from fastvideo4.core.jobs import JobStore
-from fastvideo4.core.schema import BaseInfo, DialogueLine, Script, Shot, ShotType
-from fastvideo4.core.storage import RunStorage
-from fastvideo4.modules.m4_scene import generate_scene_clips
-from fastvideo4.providers.dashscope import DashScopeWan30TalkProvider
+from fastvideo.core.assets import load_assets
+from fastvideo.core.config import AppConfig, load_config
+from fastvideo.core.cost import CostLedger
+from fastvideo.core.jobs import JobStore
+from fastvideo.core.schema import BaseInfo, DialogueLine, Script, Shot, ShotType
+from fastvideo.core.storage import RunStorage
+from fastvideo.modules.m4_scene import generate_scene_clips
+from fastvideo.providers.dashscope import DashScopeWan30TalkProvider
 
 MEDIA_TYPES = {
     "first_frame",
@@ -135,7 +135,7 @@ def run(tmp_path):
 
 def _lines(storage: RunStorage) -> list:
     """m5 落盘的 audio_map.json 那两条台词（每角色 4 秒，总 8 秒 ≤ 官方 15 秒上限）。"""
-    from fastvideo4.core.schema import AudioLine
+    from fastvideo.core.schema import AudioLine
 
     return [
         AudioLine(
@@ -180,7 +180,7 @@ class _Capture:
         self.upload_bases: list[str] = []  # 每次上传打的端点
 
     def install(self, monkeypatch, provider) -> None:
-        import fastvideo4.utils.dashscope_upload as up
+        import fastvideo.utils.dashscope_upload as up
 
         cap = self
 
@@ -225,7 +225,7 @@ class _Capture:
 
         monkeypatch.setattr(provider, "_submit_task", fake_submit)
         monkeypatch.setattr(provider, "_query_task", fake_query)
-        monkeypatch.setattr("fastvideo4.providers.dashscope._download", fake_download)
+        monkeypatch.setattr("fastvideo.providers.dashscope._download", fake_download)
 
 
 def _cfg(**kw) -> AppConfig:
@@ -270,11 +270,11 @@ async def test_budget_gate_stops_new_submits_without_touching_finished_clips(run
     """
     import json
 
-    from fastvideo4.core import pause
-    from fastvideo4.core.cost import CostLedger
-    from fastvideo4.core.jobs import JobStore
-    from fastvideo4.modules.m4_scene import generate_scene_clips
-    from fastvideo4.providers.dashscope import DashScopeWan30TalkProvider
+    from fastvideo.core import pause
+    from fastvideo.core.cost import CostLedger
+    from fastvideo.core.jobs import JobStore
+    from fastvideo.modules.m4_scene import generate_scene_clips
+    from fastvideo.providers.dashscope import DashScopeWan30TalkProvider
 
     storage, script = run
     cfg = _cfg()
@@ -480,7 +480,7 @@ async def test_user_recorded_voice_is_what_gets_sent(run, monkeypatch):
     ③ 没样本的说话人在提示词里被**明确**交给模型，而不是留一句不提（否则模型会把
        别人的音色套到他嘴上，两个人一个嗓子）。
     """
-    from fastvideo4.core.voiceref import save_user_voice, user_voice_rel
+    from fastvideo.core.voiceref import save_user_voice, user_voice_rel
 
     storage, script = run
     wav = storage.root / "audio" / "take.bin"
@@ -578,7 +578,7 @@ async def test_panel_preview_is_byte_identical_to_what_gets_sent(run, monkeypatc
     的素材时模型不会报错，只会把锁声意图错配到别的素材上。
     现在两边都走 `m4_scene.plan_inputs`，这条测试把它钉住。
     """
-    import fastvideo4.app.api as api_mod
+    import fastvideo.app.api as api_mod
 
     storage, _script = run
     # 两边必须用**同一份配置向量**：面板按 run_meta 恢复（`_cfg_for_run`），生成侧在

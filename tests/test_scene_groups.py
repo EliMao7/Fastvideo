@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from fastvideo4.core.config import AppConfig
-from fastvideo4.core.scenegroup import (
+from fastvideo.core.config import AppConfig
+from fastvideo.core.scenegroup import (
     CLIP_CAP_SEC,
     MAX_CLIP_SEC,
     MAX_SHOTS_PER_CLIP,
@@ -18,7 +18,7 @@ from fastvideo4.core.scenegroup import (
     describe,
     group_scenes,
 )
-from fastvideo4.core.schema import BaseInfo, DialogueLine, Scene, Script, Shot, ShotType
+from fastvideo.core.schema import BaseInfo, DialogueLine, Scene, Script, Shot, ShotType
 
 
 def _shot(sid: str, dur: float, *, dialogue: str = "", chars: list[str] | None = None) -> Shot:
@@ -201,8 +201,8 @@ def test_budget_estimate_walks_the_same_scenes_and_the_same_trigger():
     注意：预估按"内容需要多久"、切段按"剧本写了多久"，两者**不必相等**（作者写长了
     `apply_duration_floor` 只抬不压），所以这里钉的是判据同源，不是数字相等。
     """
-    from fastvideo4.core.config import load_config
-    from fastvideo4.core.voice_budget import budget
+    from fastvideo.core.config import load_config
+    from fastvideo.core.voice_budget import budget
 
     cfg = load_config(dotenv_path="none.env")
     # ① 同一地点被写成两个 scene → 预估只认一个场景，归因不许按剧本 scene 双计
@@ -264,7 +264,7 @@ def test_a_shot_that_leaves_the_place_is_flagged():
     "被一脚踹出南天门，摔在繁华的都市街头"与"走进人才市场" —— 于是那 5 个分镜全部
     拿着办公室的空景当布景参考去画街头，提示词里同时写着两个地点。
     """
-    from fastvideo4.core.scenegroup import time_space_problems
+    from fastvideo.core.scenegroup import time_space_problems
 
     script = _script(
         [
@@ -292,7 +292,7 @@ def test_sitting_by_a_window_is_not_changing_scenes():
     第一版只查空间名词，于是"小红坐在窗边，抬头看向小明"（人还在咖啡馆里）被报成离场，
     还把 m1 的退回重试白白触发一轮。现在动词表与名词表要各自命中一条。
     """
-    from fastvideo4.core.scenegroup import time_space_problems
+    from fastvideo.core.scenegroup import time_space_problems
 
     stay = _script([_scene("s2", "咖啡馆", "日", [_shot("s2_01", 4.0)])])
     stay.all_shots()[0].action = "小红坐在窗边，抬头看向窗外，手里端着咖啡"
@@ -339,8 +339,8 @@ def test_duration_floor_only_raises_never_clamps():
     为什么不再往下钳：镜头时长是人的节奏（6 秒的慢拍不是错误），而官方那句"每段 2–5 秒"
     管不住的实际问题只有一个 —— 一镜装不下自己的台词会被吞句尾。抬高就够了，压短是越权。
     """
-    from fastvideo4.core import voice_budget
-    from fastvideo4.core.config import load_config
+    from fastvideo.core import voice_budget
+    from fastvideo.core.config import load_config
 
     script = _script(
         [
@@ -415,7 +415,7 @@ def test_split_segments_only_reference_who_is_actually_on_screen():
 # ─────────────────────── 输入形态自动选路 ───────────────────────
 def test_rule1_dialogue_means_reference_mode():
     """规则1：组内有对白 → 参考生视频。音色参考只有这条路能发（与首尾帧官方互斥）。"""
-    from fastvideo4.core.scenegroup import MODE_REFERENCE, choose_input_mode
+    from fastvideo.core.scenegroup import MODE_REFERENCE, choose_input_mode
 
     g = group_scenes(
         _script(
@@ -454,7 +454,7 @@ def test_rule1_dialogue_means_reference_mode():
 
 def test_rule2_multi_character_means_reference_mode():
     """规则2：≥2 个角色 → 参考生视频逐人锁脸（首尾帧只锁两个瞬间，锁不住"每个人是谁"）。"""
-    from fastvideo4.core.scenegroup import MODE_REFERENCE, choose_input_mode
+    from fastvideo.core.scenegroup import MODE_REFERENCE, choose_input_mode
 
     g = group_scenes(
         _script(
@@ -477,7 +477,7 @@ def test_rule2_multi_character_means_reference_mode():
 
 def test_rule3_single_char_no_dialogue_means_first_last():
     """规则3：≤1 个角色且无对白 → 首尾帧锁起止构图（没有身份/音色要锁，且更便宜）。"""
-    from fastvideo4.core.scenegroup import MODE_FIRST_LAST, MODE_REFERENCE, choose_input_mode
+    from fastvideo.core.scenegroup import MODE_FIRST_LAST, MODE_REFERENCE, choose_input_mode
 
     g = group_scenes(
         _script(
@@ -526,7 +526,7 @@ def test_rule3_single_char_no_dialogue_means_first_last():
 
 def test_forced_override_still_respects_physics():
     """界面/配置可以覆盖，但物理前提不让步：要首尾帧却没有首帧 → 说明原因后退回参考。"""
-    from fastvideo4.core.scenegroup import MODE_FIRST_LAST, MODE_REFERENCE, choose_input_mode
+    from fastvideo.core.scenegroup import MODE_FIRST_LAST, MODE_REFERENCE, choose_input_mode
 
     g = _one_shot_group()
     assert choose_input_mode(g, has_first_frames=True, forced=MODE_FIRST_LAST)[0] == MODE_FIRST_LAST
@@ -540,7 +540,7 @@ def test_reference_plan_numbers_match_upload_order():
 
     错位不会报错，只会让模型锁错脸/错音色 —— 最难查的一类失真。
     """
-    from fastvideo4.core.scenegroup import plan_references
+    from fastvideo.core.scenegroup import plan_references
 
     g = group_scenes(
         _script(
@@ -568,7 +568,7 @@ def test_reference_plan_numbers_match_upload_order():
 
 def test_reference_plan_respects_official_caps():
     """立绘 ≤10 张、音色 ≤5 段且总时长 ≤15 秒；超预算的角色必须**说出来**而不是静默丢。"""
-    from fastvideo4.core.scenegroup import MAX_REF_IMAGES, plan_references
+    from fastvideo.core.scenegroup import MAX_REF_IMAGES, plan_references
 
     cast = [f"c{i}" for i in range(1, 14)]  # 13 个角色
     # 13 人**同框**：名单要超过 10 张，只能让每个镜头都站着全部 13 个人。
@@ -613,7 +613,7 @@ def _mixed_script():
 
 def test_servable_groups_by_talk_mode_and_i2v_model():
     """环里得有 wan3.0，且不能和叠音链路抢活。"""
-    from fastvideo4.core.scenegroup import group_scenes, servable_groups
+    from fastvideo.core.scenegroup import group_scenes, servable_groups
 
     script = _mixed_script()
     groups = group_scenes(script)
@@ -652,7 +652,7 @@ def test_coverage_never_swallows_lipsync(storage):
     """
     import json as _json
 
-    from fastvideo4.core.progress import scene_covered_shots
+    from fastvideo.core.progress import scene_covered_shots
 
     script = _mixed_script()
     cfg = AppConfig(fake=True, talk_mode="audio_overlay")
@@ -683,7 +683,7 @@ def test_editing_a_shot_invalidates_its_scene_clip():
     点「生成」只回一句"已有视频片段"，改动永远进不了视频（2026-10-14 实测：字段级作废
     清单里只有逐镜头产物，没有场景片段）。
     """
-    from fastvideo4.core.progress import diff_invalidation
+    from fastvideo.core.progress import diff_invalidation
 
     old = _script(
         [

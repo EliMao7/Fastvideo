@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from fastvideo4.core import tasklock
+from fastvideo.core import tasklock
 
 
 @pytest.fixture(autouse=True)

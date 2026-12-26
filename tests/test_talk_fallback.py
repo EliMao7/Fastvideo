@@ -15,10 +15,10 @@ from __future__ import annotations
 import pytest
 from PIL import Image
 
-from fastvideo4.modules.m6_talk import _s2v_one
-from fastvideo4.providers.base import ProviderError, is_protocol_error
-from fastvideo4.providers.dashscope import DashScopeVLMProvider
-from fastvideo4.providers.fake import FakeTalkProvider
+from fastvideo.modules.m6_talk import _s2v_one
+from fastvideo.providers.base import ProviderError, is_protocol_error
+from fastvideo.providers.dashscope import DashScopeVLMProvider
+from fastvideo.providers.fake import FakeTalkProvider
 
 PROTO_MSG = (
     "HTTP 400: Input should be 'first_frame', 'last_frame', 'reference_image', "

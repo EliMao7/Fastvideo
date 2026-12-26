@@ -15,8 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_board_api import _mk_run
 
-import fastvideo4.app.api as api_mod
-from fastvideo4.core import tasklock
+import fastvideo.app.api as api_mod
+from fastvideo.core import tasklock
 
 RID = "run_20260101_235900"
 OTHER = "run_20260101_000008"

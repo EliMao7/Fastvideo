@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from fastvideo4.utils.image import (
+from fastvideo.utils.image import (
     _NO_LINE_HEAD,
     _NO_LINE_TAIL,
     _TITLE_MAX_W,
@@ -25,7 +25,7 @@ TITLES = [
     "《女儿国》加班风波（上）",
     "API 密钥泄漏排查指南 第二集",
     "取经结束一千年后，天庭裁员，师徒四人法力尽失，被迫下凡再就业",  # 极端：把梗概当片名
-    "FastVideo4 生成",
+    "FastVideo 生成",
     "- 完 -",
 ]
 
@@ -87,9 +87,9 @@ def test_wrapping_never_leaves_a_single_orphan_character(canvas):
 
 def test_card_copy_is_generated_and_short_dash():
     """片头署名「生成」不是「出品」，片尾是「- 完 -」不是「—— 完 ——」—— 文案由用户定。"""
-    from fastvideo4.modules.m7_edit import CARD_BRAND_LINE, CARD_END_LINE
+    from fastvideo.modules.m7_edit import CARD_BRAND_LINE, CARD_END_LINE
 
-    assert CARD_BRAND_LINE == "FastVideo4 生成"
+    assert CARD_BRAND_LINE == "FastVideo 生成"
     assert CARD_END_LINE == "- 完 -"
 
 
@@ -123,7 +123,7 @@ def test_horizontal_and_vertical_share_one_rule():
 def test_card_renders_and_reports_overflow(tmp_path):
     """真出一张图（走 PIL 全流程不报错），且放不下时要**报** overflow 而不是静默出界。"""
     png = make_title_card(
-        tmp_path / "open.png", ["西游牛马记-第1集", "FastVideo4 生成"], size=(720, 1280)
+        tmp_path / "open.png", ["西游牛马记-第1集", "FastVideo 生成"], size=(720, 1280)
     )
     assert png.is_file() and png.stat().st_size > 1000
     ok = fit_text_block("西游牛马记-第1集", (720, 1280))
@@ -136,8 +136,8 @@ def test_card_renders_and_reports_overflow(tmp_path):
 
 def test_card_title_never_uses_the_whole_synopsis():
     """片名兜底：剧本没填片名时取梗概**第一句**，而不是把 130 字的剧情简介画上屏幕。"""
-    from fastvideo4.core.schema import BaseInfo, Script
-    from fastvideo4.modules.m7_edit import TITLE_MAX_CHARS, card_title
+    from fastvideo.core.schema import BaseInfo, Script
+    from fastvideo.modules.m7_edit import TITLE_MAX_CHARS, card_title
 
     def s(title: str, topic: str) -> Script:
         return Script(

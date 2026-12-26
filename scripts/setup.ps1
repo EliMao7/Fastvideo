@@ -1,4 +1,4 @@
-﻿# FastVideo4 一键环境搭建（Windows PowerShell）—— 对应 TDD §3.2
+﻿# FastVideo 一键环境搭建（Windows PowerShell）—— 对应 TDD §3.2
 #
 # 默认用 **conda 环境 fastvideo3**（environment.yaml：python 3.11 + conda-forge ffmpeg）。
 # 环境已存在就直接复用、不重建 —— 版本准绳是下一步的 requirements.lock.txt，重跑本脚本要幂等。
@@ -64,7 +64,7 @@ if ($ans -match '^[Yy]') {
     & $Py -m pip install ultralytics "rembg[cpu]" streamlit librosa soundfile
 }
 
-Write-Host "==> [4/6] 以可编辑模式安装本项目（获得 fastvideo4 命令）"
+Write-Host "==> [4/6] 以可编辑模式安装本项目（获得 fastvideo 命令）"
 & $Py -m pip install -e .
 
 Write-Host "==> [5/6] 配置 API KEY"
@@ -74,7 +74,7 @@ if (-not (Test-Path .env)) {
 
 Write-Host "==> [6/6] 项目内置运行时 + 前端构建 + 环境自检"
 # provision：ffmpeg 复制进 bin/（venv 里就有，离线零下载）、身份权重进 models/、缺 .env 时生成
-if ($Lock) { & $Py -m fastvideo4.app.cli provision --lock } else { & $Py -m fastvideo4.app.cli provision }
+if ($Lock) { & $Py -m fastvideo.app.cli provision --lock } else { & $Py -m fastvideo.app.cli provision }
 if (Get-Command npm -ErrorAction SilentlyContinue) {
     Push-Location web
     npm ci
@@ -83,12 +83,12 @@ if (Get-Command npm -ErrorAction SilentlyContinue) {
 } else {
     Write-Host "!! 没找到 node/npm：Web 面板不会生成（API 仍可用）。装好 node 后：cd web; npm ci; npm run build" -ForegroundColor Yellow
 }
-& $Py -m fastvideo4.app.cli doctor
+& $Py -m fastvideo.app.cli doctor
 Write-Host "完成。" -ForegroundColor Green
 if ($UseConda) {
     # conda 环境不在项目目录里，新开终端不会自动带上 —— 这一点和原来的 .venv 不一样
     Write-Host "  新开终端记得先激活: conda activate fastvideo3"
 }
-Write-Host "  面板端到端: fastvideo4 serve            → http://127.0.0.1:8000"
-Write-Host "  命令行零成本演示: fastvideo4 new --topic '校园喜剧' --duration 30 --fake  然后 fastvideo4 step <run_id>（点五次补完五步）"
-Write-Host "  对外上线: fastvideo4 serve --host 0.0.0.0 --port 8710"
+Write-Host "  面板端到端: fastvideo serve            → http://127.0.0.1:8000"
+Write-Host "  命令行零成本演示: fastvideo new --topic '校园喜剧' --duration 30 --fake  然后 fastvideo step <run_id>（点五次补完五步）"
+Write-Host "  对外上线: fastvideo serve --host 0.0.0.0 --port 8710"

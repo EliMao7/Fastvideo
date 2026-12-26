@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from fastvideo4.core import voiceref
-from fastvideo4.core.scenegroup import VOICE_REF_SEC
-from fastvideo4.core.storage import RunStorage
-from fastvideo4.core.voiceref import (
+from fastvideo.core import voiceref
+from fastvideo.core.scenegroup import VOICE_REF_SEC
+from fastvideo.core.storage import RunStorage
+from fastvideo.core.voiceref import (
     MIN_USER_VOICE_SEC,
     USER_SAMPLE_CAP_SEC,
     build_voice_refs,

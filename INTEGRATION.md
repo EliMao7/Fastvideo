@@ -1,10 +1,10 @@
-# FastVideo4 系统联调报告（IT 验收）
+# FastVideo 系统联调报告（IT 验收）
 
 > **2026-10-06 架构变更说明（本文历史记录的前置阅读）**
 > 端到端（LangGraph 图）生成路径已**整体删除**：`graph/builder.py`/`nodes.py`/`state.py`、
 > `interrupt()` 人工审片门、`SqliteSaver` 检查点、`POST /continue`、`POST /resume`、
 > CLI `run` / `resume` 命令、`review_mode` 配置位都不再存在。现在只有一条路径：
-> `fastvideo4 new`（建任务）→ 六次 `fastvideo4 step`（Web 面板的「开始生成」）。
+> `fastvideo new`（建任务）→ 六次 `fastvideo step`（Web 面板的「开始生成」）。
 > 因此本文中所有关于 **resume / 检查点续跑 / 审片门 / 端到端整图跑** 的条目都是**历史记录**，
 > 保留是为了可追溯当时的问题与结论，不代表现在的行为；其能力对应物是：
 > 续跑 = 再点一次「开始生成」（按盘上产物 + 血缘只补缺口）、人工把关 = 每一步之间的介入。
@@ -17,7 +17,7 @@
 | 门禁 | 结果 |
 |---|---|
 | `ruff check .` | ✔ All checks passed |
-| `mypy fastvideo4` | ✔ Success: no issues found in 40 source files |
+| `mypy fastvideo` | ✔ Success: no issues found in 40 source files |
 | `pytest -m "not api"` | ✔ **73 passed**（含 3 次完整图冒烟 + 降级路径回归） |
 
 ## 真实 API 联调结果（用户 KEY 实测）
@@ -53,7 +53,7 @@
 1. **wan2.2-s2v 口型**：当前拒绝 base64 音频输入，需公网 URL（OSS 托管）——已自动降级为 I2V+直叠，口型完整版列为扩展课题（上传素材到 OSS 后把 `DashScopeTalkProvider` 的 data URI 换成 URL 即可）。
 2. **CosyVoice**：该账号未开通（引擎 418）——代码已按官方 dashscope SDK 正确实现，开通后把 `configs/default.yaml` 的 tts 路由对调即可；当前默认走免费 edge-tts。
 3. **字幕烧录**依赖 ffmpeg libass；兜底二进制若缺该滤镜自动降级为 `final.srt` 旁挂（不阻塞成片）。
-4. **双人同屏**在未安装 `fastvideo4[full]` 时降级为左右拼接。
+4. **双人同屏**在未安装 `fastvideo[full]` 时降级为左右拼接。
 
 ## 最终验收（run_20260823_155417，单进程一次跑通）
 
@@ -152,20 +152,20 @@ qwen3.7-plus，.env 已注释回落标准端点。
 ### 用法（2026-10-06 起：建任务 + 一步一步生成）
 
 ```bash
-fastvideo4 new --topic "你的主题" --duration 90 --quality high   # 交付档；只建任务，不花钱
-fastvideo4 step <run_id>                                          # 点一次补一步，共六步
-# 教学档(默认, 低成本)：fastvideo4 new --topic "你的主题" --duration 30
+fastvideo new --topic "你的主题" --duration 90 --quality high   # 交付档；只建任务，不花钱
+fastvideo step <run_id>                                          # 点一次补一步，共六步
+# 教学档(默认, 低成本)：fastvideo new --topic "你的主题" --duration 30
 ```
 
 ## 日常使用
 
 ```bash
 conda activate fastvideo3
-cd FastVideo4             # 进入项目根目录（以实际克隆目录名为准）
+cd FastVideo             # 进入项目根目录（以实际克隆目录名为准）
 copy .env.example .env     # 填入 DASHSCOPE_API_KEY（.env 已就绪则跳过）
-fastvideo4 doctor
-fastvideo4 serve           # 推荐：Web 面板里点「开始生成」，每步之间能改剧本/换图/删图
-# 或纯命令行：fastvideo4 new --topic "你的主题" --duration 60  →  fastvideo4 step <run_id> ×6
+fastvideo doctor
+fastvideo serve           # 推荐：Web 面板里点「开始生成」，每步之间能改剧本/换图/删图
+# 或纯命令行：fastvideo new --topic "你的主题" --duration 60  →  fastvideo step <run_id> ×6
 ```
 
 ## 一致性链路审计与修复（2026-10-01）
@@ -200,7 +200,7 @@ fastvideo4 serve           # 推荐：Web 面板里点「开始生成」，每�
 5. 源头与种子：立绘加确定性种子 + 写实风格闸门（`asset_style_gate`）；种子作用域
    `scene_cast → cast`（旧实现把场景编进种子，角色换场景即换脸）。
 6. 可度量：新增 m9 `consistency_report.json`（VLM 结构化属性位 + 自校准锚 + 顺序互换 +
-   纯 PIL 色相证伪）、`fastvideo4 consistency` / `compare-consistency`、
+   纯 PIL 色相证伪）、`fastvideo consistency` / `compare-consistency`、
    `configs/ablations/` 四臂与 `scripts/run_ablation.py`（兑现 TDD 第 2 讲的消融承诺）。
 7. 顺带修掉两个真实缺陷：`FakeI2VProvider.submit` 强制要 `image` 导致 fake cinema 的 r2v 分支
    必崩（`run_20260925_222322/_223246` 事件原文可查）；参考图锁定语料曾被写进
@@ -500,9 +500,9 @@ base64** —— 静默兜底是本项目反复踩的病）。
 | cinema | ¥4.34/秒 | ≈¥114–144 | **¥120 熔断会被口型步骤吃穿** → 提到 ≥¥190 |
 
 ⚠ 熔断低于预估时的表现是**静默降级成无口型叠音**（正是用户投诉的形态），所以现在
-`RunDetail` 有红幅、`fastvideo4 new` 预飞会打印"熔断低于预估下限"、`fal_infinitalk` 的
+`RunDetail` 有红幅、`fastvideo new` 预飞会打印"熔断低于预估下限"、`fal_infinitalk` 的
 `budget_skip` 仍进 `events.jsonl`。**看片前先确认 talk/ 目录有产物**（当时还用
-`scripts/probe_fal_infinitalk.py check` 核对，该脚本已随通道删除；现在看 `fastvideo4 doctor --probe`
+`scripts/probe_fal_infinitalk.py check` 核对，该脚本已随通道删除；现在看 `fastvideo doctor --probe`
 与看板口型步骤的产物计数）。
 
 ### 未证实项（下一条该跑的实测）
@@ -566,7 +566,7 @@ base64** —— 静默兜底是本项目反复踩的病）。
 | cinema | ¥0.90/秒 | ≈¥52-82 | 同上；**上一档 fal 主通道时的 ¥114-144 不再适用** |
 
 `GET /api/cost-estimate` 按当前路由实时取价（当时还配一条 `scripts/probe_fal_infinitalk.py check`，
-该脚本与 fal 通道已在 2026-11-04 一起删除，实时核对改用 `fastvideo4 doctor --probe`）。
+该脚本与 fal 通道已在 2026-11-04 一起删除，实时核对改用 `fastvideo doctor --probe`）。
 
 ### KEY 问题的回答（用户问的原话）
 
@@ -585,7 +585,7 @@ base64** —— 静默兜底是本项目反复踩的病）。
 症状不是报错而是**半换**：改了 `.env` 只有 s2v/万相视频跟着走，t2i 立绘与临时文件上传
 仍打公共端点，报出来的错是 `url error` / `access denied`，看着像 KEY 或模型没开通。
 
-现在默认值与派生规则只有 `fastvideo4/core/endpoints.py` 一份，`.env` 是唯一的覆盖入口：
+现在默认值与派生规则只有 `fastvideo/core/endpoints.py` 一份，`.env` 是唯一的覆盖入口：
 
 | `.env` 变量 | 管什么 | 备注 |
 | --- | --- | --- |
@@ -597,7 +597,7 @@ base64** —— 静默兜底是本项目反复踩的病）。
 路径换成本通道那段）、带尾斜杠 —— 格式错误不该表现为"改了没生效"。
 
 **换 token-plan 这类套餐 KEY 时要成对改**：`DASHSCOPE_API_KEY` + `DASHSCOPE_BASE_URL`。
-只改 KEY 会把请求打到公共端点（401/403），只改端点同理。改完 `fastvideo4 doctor --probe`
+只改 KEY 会把请求打到公共端点（401/403），只改端点同理。改完 `fastvideo doctor --probe`
 会打印当前生效的两条端点，并**按那条端点**做账户探活（此前探活写死公共端点，会探出
 一个与真实生成路径无关的 ✔）。
 
@@ -652,7 +652,7 @@ KEY+公共端点 —— 哪一对没配对，红的那一行就写着缺的是 K
 `DASHSCOPE_API_KEY` 一把，`DASHSCOPE_TASK_API_KEY` 留空即可 —— 但 `/api/v1/uploads` 在套餐
 主机仍是 404，任务端点还是得留在公共。
 
-`fastvideo4 doctor --probe` 现在有一行 **「百炼临时上传端点(¥0)」** 专门探这件事：404 就判红并
+`fastvideo doctor --probe` 现在有一行 **「百炼临时上传端点(¥0)」** 专门探这件事：404 就判红并
 直接把上面那句"把 `DASHSCOPE_TASK_BASE_URL` 指回公共端点"说出来。若哪天套餐主机补上了
 `/api/v1` 全家桶（这行变绿），改成只填 `DASHSCOPE_BASE_URL` 一行即可。
 
@@ -665,7 +665,7 @@ KEY+公共端点 —— 哪一对没配对，红的那一行就写着缺的是 K
 - ✔ 已证实：官方端点与请求体形态、出参 `results` 为对象、图片/音频硬规格、两档单价与
   100 秒免费额度、账号可路由（¥0 探测）、286 条回归全绿 + mypy/ruff 干净 + 前端构建通过。
 - ✘ **尚未证实**：**真实出一条口型片段**（需要一次 `--spend` 探单：5s@480P ≈ ¥2.5，
-  其中口型 ¥2.5；或直接用 `fastvideo4 step <run>` 跑 videos 步骤）。s2v 的中文嘴型
+  其中口型 ¥2.5；或直接用 `fastvideo step <run>` 跑 videos 步骤）。s2v 的中文嘴型
   自然度、以及"从首帧重画整段画面"会不会漂身份（`_identity_drift_check` 会记事件），
   都要看产物。
 - ✘ 未证实：`usage.fps` 官方示例给 16（另有文档写 30）；m7 统一 normalize 到
@@ -704,7 +704,7 @@ longling_v2` → 全部 ✔；`cosyvoice-v1 + longwan` → ✔；`cosyvoice-v3` 
 
 ### 复现与验证
 
-- `fastvideo4 doctor --probe`：一条命令分别探「百炼口型通道(¥0)」「DASHSCOPE 文本」「FAL」；
+- `fastvideo doctor --probe`：一条命令分别探「百炼口型通道(¥0)」「DASHSCOPE 文本」「FAL」；
   配音是否被降级改看 `degradations.json` 的 `tts_provider_failed`。
 - 回归：新增 4 条音频用例（性别分桶/版本配套/中文情绪/降级留痕+按字计费）与
   2 条音轨用例（m6 落 driver、m7 换轨后片段必须装得下整条对白）。
@@ -981,7 +981,7 @@ wan2.7-i2v，实际跑出来的是 qwen-image-3.0(-pro) 与 wan3.0-video —— 
    恢复入口只有一个 —— `config.apply_run_overrides(cfg, meta)`，CLI 的 `_cfg_from_meta`
    与 API 的 `_cfg_for_run` 都调它（两条路径各写一遍就会出现"网页和命令行用不同模型"）。
    优先级：**本 run 点名 > `.env` > yaml**，所以续跑永不受后续 `.env` 变化影响。
-2. **写回 `.env`**：`core/envfile.py`，非 Fake 建任务时执行（`fastvideo4 new --*-model` 同样写，
+2. **写回 `.env`**：`core/envfile.py`，非 Fake 建任务时执行（`fastvideo new --*-model` 同样写，
    两条路径不能各有各的默认）。
 
 | 能力 | 可选项（目录见 `core/model_catalog.py`） | 对应环境变量 |
@@ -1419,7 +1419,7 @@ API 三条实况（board 的 `voice` 字段、换语音作废下游、删语音�
 `reference_audio` 只有那段来自录音的样本、`audio/_voiceref_c1.wav` 的血缘上游是
 `audio/voice_c1.wav`、提示词同时出现「八戒的音色参考音频1」与「女王没有音色参考样本…由模型自动生成」。
 
-CI（2026-11-17）：`ruff check .` ✔ All checks passed · `mypy fastvideo4` ✔（87 个源文件）·
+CI（2026-11-17）：`ruff check .` ✔ All checks passed · `mypy fastvideo` ✔（87 个源文件）·
 `pytest -m "not api"` ✔ **867 passed, 2 skipped**（含本轮新增 17 例）· `npm run build` ✔（`web/dist` 已重建）。
 
 ## 角色语音的第二轮：后台自动按 wan3.0 的输入要求加工录音（2026-11-17）
@@ -1482,7 +1482,7 @@ clips/scene_1p5.json  ref_audios: 音频1=char_3(配音派生) 音频2=char_7(�
 无录音时提示词与改造前逐字一致、`plan_inputs` 的 `recorded` 名单）；
 `tests/test_voice_ref_budget.py` 两条口径随本决定改写（"3 人按 4s 切"→"按预算份额切"）。
 `ruff check .` ✔ · `pytest -m "not api"` ✔ 874 passed, 2 skipped · 前端 `npm run build` ✔。
-`mypy fastvideo4` 报 1 处**既有**问题（`app/api.py:2506` 把 `make_provider()` 的
+`mypy fastvideo` 报 1 处**既有**问题（`app/api.py:2506` 把 `make_provider()` 的
 `Provider` 直接传给 `fill_appearances()` 的 `text: TextProvider`），与本轮改动无关，未一并改。
 
 ## CosyVoice 音色克隆（d+e）：默认关闭的一条新链路（2026-11-20）
@@ -1804,7 +1804,7 @@ CI：`tests/test_script_revise.py` 11 passed；全量见本节末。
 ## 按钮为什么是灰的：`running_info`（2026-11-23 上午）
 
 用户报「▶ 开始生成 · 生成场景视频 是灰色的无法点击，是哪个任务在进行」。查下来
-**不是故障**：`fastvideo4 step` 子进程正在跑（心跳 48 秒前刷过），全局单任务锁按要求
+**不是故障**：`fastvideo step` 子进程正在跑（心跳 48 秒前刷过），全局单任务锁按要求
 把按钮置灰 —— 但面板上**一个字都没说**：`/steps` 只有一个 `running: bool`。
 "按钮点不动而没人告诉我为什么"和用户说的"按钮坏了"是无法区分的，这就是缺陷本身。
 
